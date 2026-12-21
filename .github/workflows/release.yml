@@ -1,0 +1,66 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  bauen:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            datei: ERechnung.exe
+          # Älteres Ubuntu, damit das Programm auch auf älteren Distributionen läuft
+          - os: ubuntu-22.04
+            datei: ERechnung-linux-x86_64.tar.gz
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Beispielrechnungen mit dem fertigen Programm erzeugen
+        run: |
+          ./target/release/erechnung --selftest beispiele
+          test "$(ls beispiele | wc -l)" = 5
+      - name: Beispielrechnungen prüfen (ZUGFeRD, XRechnung, PDF/A-3)
+        run: |
+          curl -fsSL -o mustang.jar https://github.com/ZUGFeRD/mustangproject/releases/download/core-2.27.0/Mustang-CLI-2.27.0.jar
+          for f in beispiele/*; do
+            java -jar mustang.jar --action validate --disable-file-logging --source "$f"
+          done
+      - name: Verpacken
+        run: |
+          mkdir dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/erechnung.exe dist/ERechnung.exe
+          else
+            tar -czf dist/ERechnung-linux-x86_64.tar.gz -C target/release erechnung
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.datei }}
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: bauen
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "ERechnung $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

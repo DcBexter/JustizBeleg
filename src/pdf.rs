@@ -1,0 +1,351 @@
+//! Sichtbare Rechnung als PDF/A-3 mit eingebettetem XML (ZUGFeRD).
+
+use crate::rechnung::*;
+use chrono::{Datelike, Local, Timelike};
+use krilla::color::rgb;
+use krilla::configure::{Archival, ConfigurationBuilder};
+use krilla::embed::{AssociationKind, EmbeddedFile, MimeType};
+use krilla::geom::{PathBuilder, Point};
+use krilla::metadata::xmp::{Namespace, PropertyDescription, Schema, SimpleType};
+use krilla::metadata::{DateTime, Metadata};
+use krilla::page::PageSettings;
+use krilla::paint::{Fill, Stroke};
+use krilla::text::{Font, TextDirection};
+use krilla::{Document, SerializeSettings};
+
+pub const NORMAL: &[u8] = include_bytes!("../assets/LiberationSans-Regular.ttf");
+const FETT: &[u8] = include_bytes!("../assets/LiberationSans-Bold.ttf");
+
+const BREITE: f32 = 595.0;
+const HOEHE: f32 = 842.0;
+const LINKS: f32 = 62.0;
+const RECHTS: f32 = 540.0;
+const UNTEN: f32 = 775.0;
+
+enum Element {
+    Text { x: f32, y: f32, gr: f32, fett: bool, text: String },
+    Linie { y: f32 },
+}
+
+struct Blatt<'a> {
+    fonts: [rustybuzz::Face<'a>; 2],
+    seiten: Vec<Vec<Element>>,
+    y: f32,
+}
+
+impl Blatt<'_> {
+    fn breite(&self, text: &str, gr: f32, fett: bool) -> f32 {
+        let face = &self.fonts[fett as usize];
+        let mut b = rustybuzz::UnicodeBuffer::new();
+        b.push_str(text);
+        let g = rustybuzz::shape(face, &[], b);
+        g.glyph_positions().iter().map(|p| p.x_advance).sum::<i32>() as f32 * gr / face.units_per_em() as f32
+    }
+
+    fn text(&mut self, x: f32, gr: f32, fett: bool, text: &str) {
+        if !text.is_empty() {
+            let e = Element::Text { x, y: self.y, gr, fett, text: text.into() };
+            self.seiten.last_mut().unwrap().push(e);
+        }
+    }
+
+    fn rechts(&mut self, x: f32, gr: f32, fett: bool, text: &str) {
+        self.text(x - self.breite(text, gr, fett), gr, fett, text);
+    }
+
+    fn linie(&mut self) {
+        let e = Element::Linie { y: self.y };
+        self.seiten.last_mut().unwrap().push(e);
+    }
+
+    fn umbruch(&self, text: &str, gr: f32, fett: bool, max: f32) -> Vec<String> {
+        let mut zeilen = vec![String::new()];
+        for wort in text.split_whitespace() {
+            let z = zeilen.last_mut().unwrap();
+            let versuch = if z.is_empty() { wort.to_string() } else { format!("{z} {wort}") };
+            if self.breite(&versuch, gr, fett) <= max {
+                *z = versuch;
+                continue;
+            }
+            if !z.is_empty() {
+                zeilen.push(String::new());
+            }
+            // Überlange Wörter hart trennen, damit nichts über den Rand läuft.
+            for c in wort.chars() {
+                let z = zeilen.last().unwrap();
+                if !z.is_empty() && self.breite(&format!("{z}{c}"), gr, fett) > max {
+                    zeilen.push(String::new());
+                }
+                zeilen.last_mut().unwrap().push(c);
+            }
+        }
+        zeilen
+    }
+
+    /// Neue Seite, falls `hoehe` nicht mehr passt.
+    fn platz(&mut self, hoehe: f32) -> bool {
+        let voll = self.y + hoehe > UNTEN;
+        if voll {
+            self.seiten.push(vec![]);
+            self.y = 70.0;
+        }
+        voll
+    }
+}
+
+fn posten_kopf(b: &mut Blatt) {
+    b.text(LINKS, 9.0, true, "Leistung");
+    b.rechts(355.0, 9.0, true, "Menge");
+    b.rechts(430.0, 9.0, true, "Einzelpreis");
+    b.rechts(465.0, 9.0, true, "USt");
+    b.rechts(RECHTS, 9.0, true, "Netto");
+    b.y += 5.0;
+    b.linie();
+    b.y += 14.0;
+}
+
+fn zeiten_kopf(b: &mut Blatt) {
+    b.text(LINKS, 9.0, true, "Datum");
+    b.text(125.0, 9.0, true, "Termin");
+    b.rechts(400.0, 9.0, true, "Fahrzeit");
+    b.rechts(475.0, 9.0, true, "Arbeitszeit");
+    b.rechts(RECHTS, 9.0, true, "Summe");
+    b.y += 5.0;
+    b.linie();
+    b.y += 14.0;
+}
+
+pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String> {
+    let face = |d| rustybuzz::Face::from_slice(d, 0).ok_or("Schrift defekt");
+    let mut b = Blatt { fonts: [face(NORMAL)?, face(FETT)?], seiten: vec![vec![]], y: 60.0 };
+    let g = &e.gericht;
+
+    // Absender
+    b.text(LINKS, 14.0, true, s.name.trim());
+    b.y += 14.0;
+    b.text(LINKS, 9.0, false, s.zusatz.trim());
+    b.y = 60.0;
+    for z in [s.strasse.trim().to_string(), format!("{} {}", s.plz.trim(), s.ort.trim()), format!("Tel. {}", s.telefon.trim()), s.email.trim().into()] {
+        b.rechts(RECHTS, 9.0, false, &z);
+        b.y += 12.0;
+    }
+
+    // Anschrift (Sichtfenster) und Rechnungsdaten
+    b.y = 140.0;
+    b.text(LINKS, 7.0, false, &format!("{} · {} · {} {}", s.name.trim(), s.strasse.trim(), s.plz.trim(), s.ort.trim()));
+    b.y = 158.0;
+    for zeile in b.umbruch(&g.name, 11.0, false, 230.0) {
+        b.text(LINKS, 11.0, false, &zeile);
+        b.y += 14.0;
+    }
+    b.text(LINKS, 11.0, false, g.strasse.trim());
+    b.y += 14.0;
+    b.text(LINKS, 11.0, false, &format!("{} {}", g.plz.trim(), g.ort.trim()));
+    let ende_anschrift = b.y;
+
+    let zeitraum = if r.von == r.bis { datum_text(r.von) } else { format!("{} – {}", datum_text(r.von), datum_text(r.bis)) };
+    let mut daten = vec![
+        ("Rechnungsnummer", e.nummer.trim().to_string()), ("Rechnungsdatum", datum_text(r.datum)),
+        ("Leistungszeitraum", zeitraum), ("Aktenzeichen", e.aktenzeichen.trim().into()),
+    ];
+    if !g.leitweg_id.trim().is_empty() {
+        daten.push(("Leitweg-ID", g.leitweg_id.trim().into()));
+    }
+    if !s.steuernummer.trim().is_empty() {
+        daten.push(("Steuernummer", s.steuernummer.trim().into()));
+    }
+    if !s.ust_id.trim().is_empty() {
+        daten.push(("USt-IdNr.", s.ust_id.trim().into()));
+    }
+    b.y = 158.0;
+    for (k, v) in daten {
+        b.text(320.0, 9.0, false, k);
+        for zeile in b.umbruch(&v, 9.0, false, 130.0) {
+            b.text(410.0, 9.0, false, &zeile);
+            b.y += 13.0;
+        }
+    }
+
+    b.y = b.y.max(ende_anschrift).max(245.0) + 30.0;
+    b.text(LINKS, 15.0, true, "Rechnung");
+    b.y += 17.0;
+    for zeile in b.umbruch(&format!("Vergütung nach dem JVEG in der Sache {}", e.aktenzeichen.trim()), 10.0, false, RECHTS - LINKS) {
+        b.text(LINKS, 10.0, false, &zeile);
+        b.y += 13.0;
+    }
+    b.y += 15.0;
+
+    // Zeitaufstellung
+    if let Some(z) = r.zeit {
+        b.text(LINKS, 11.0, true, "Zeitaufwand (Stunden:Minuten)");
+        b.y += 18.0;
+        zeiten_kopf(&mut b);
+        for t in &e.termine {
+            let zeilen = b.umbruch(&t.text, 9.0, false, 220.0);
+            if b.platz(zeilen.len() as f32 * 12.0) {
+                zeiten_kopf(&mut b);
+            }
+            let (reise, arbeit) = (minuten(&t.reise)?, minuten(&t.arbeit)?);
+            b.text(LINKS, 9.0, false, &datum_text(datum(&t.datum)?));
+            b.rechts(400.0, 9.0, false, &zeit_text(reise));
+            b.rechts(475.0, 9.0, false, &zeit_text(arbeit));
+            b.rechts(RECHTS, 9.0, false, &zeit_text(reise + arbeit));
+            for zeile in zeilen {
+                b.text(125.0, 9.0, false, &zeile);
+                b.y += 12.0;
+            }
+            b.y += 2.0;
+        }
+        b.platz(60.0);
+        b.y -= 6.0;
+        b.linie();
+        b.y += 14.0;
+        let mut summen = vec![("Zeitaufwand gesamt", z.erfasst)];
+        if e.schluss {
+            if z.bisher > 0 {
+                summen.push(("Bereits in früheren Rechnungen abgerechnet", z.bisher));
+            }
+            summen.push(("Abgerechnet, letzte Stunde gerundet nach § 8 Abs. 2 JVEG", z.abgerechnet));
+        }
+        let letzte = summen.len() - 1;
+        for (i, (k, v)) in summen.into_iter().enumerate() {
+            b.text(LINKS, 9.0, i == letzte, k);
+            b.rechts(RECHTS, 9.0, i == letzte, &zeit_text(v));
+            b.y += 13.0;
+        }
+        b.y += 20.0;
+    }
+
+    // Positionen
+    b.platz(70.0);
+    b.text(LINKS, 11.0, true, "Abrechnung");
+    b.y += 18.0;
+    posten_kopf(&mut b);
+    for p in &r.positionen {
+        let name = b.umbruch(&p.name, 9.0, false, 230.0);
+        // Die Termine stehen schon in der Zeitaufstellung.
+        let detail = if p.detail.is_empty() || matches!(p.einheit, "HUR" | "MIN") { vec![] } else { b.umbruch(&p.detail, 7.5, false, 230.0) };
+        if b.platz(name.len() as f32 * 12.0 + detail.len() as f32 * 10.0) {
+            posten_kopf(&mut b);
+        }
+        b.rechts(355.0, 9.0, false, &p.menge_text);
+        b.rechts(430.0, 9.0, false, &euro(p.preis));
+        b.rechts(465.0, 9.0, false, &format!("{} %", p.ust));
+        b.rechts(RECHTS, 9.0, false, &euro(p.netto));
+        for zeile in name {
+            b.text(LINKS, 9.0, false, &zeile);
+            b.y += 12.0;
+        }
+        for zeile in detail {
+            b.y -= 1.0;
+            b.text(LINKS, 7.5, false, &zeile);
+            b.y += 10.0;
+        }
+        b.y += 4.0;
+    }
+
+    // Summen und Zahlung bleiben zusammen auf einer Seite.
+    b.platz(110.0 + 14.0 * r.steuern.len() as f32);
+    b.y -= 6.0;
+    b.linie();
+    b.y += 15.0;
+    b.text(320.0, 9.0, false, "Summe netto");
+    b.rechts(RECHTS, 9.0, false, &euro(r.netto));
+    for t in &r.steuern {
+        b.y += 14.0;
+        b.text(320.0, 9.0, false, &format!("zzgl. {} % USt auf {}", t.satz, euro(t.basis)));
+        b.rechts(RECHTS, 9.0, false, &euro(t.betrag));
+    }
+    b.y += 18.0;
+    b.text(320.0, 11.0, true, "Rechnungsbetrag");
+    b.rechts(RECHTS, 11.0, true, &euro(r.brutto));
+    b.y += 34.0;
+    b.text(LINKS, 9.0, false, &format!("Bitte überweisen Sie den Betrag bis zum {} unter Angabe der Rechnungsnummer auf folgendes Konto:", datum_text(faellig(s, r))));
+    b.y += 14.0;
+    b.text(LINKS, 9.0, true, &format!("{} · IBAN {}", s.name.trim(), iban_text(&s.iban)));
+
+    zeichne(b.seiten, s, e, r)
+}
+
+fn iban_text(s: &str) -> String {
+    let c: Vec<char> = s.chars().filter(|c| !c.is_whitespace()).collect();
+    c.chunks(4).map(|t| t.iter().collect::<String>()).collect::<Vec<_>>().join(" ").to_uppercase()
+}
+
+fn zeichne(seiten: Vec<Vec<Element>>, s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String> {
+    let mut doc = Document::new_with(SerializeSettings {
+        configuration: ConfigurationBuilder::new()
+            .with_archival_validator(Archival::A3_B)
+            .finish()
+            .map_err(|f| format!("{f:?}"))?,
+        enable_tagging: false,
+        ..Default::default()
+    });
+    let font = |d: &'static [u8]| Font::new(d.to_vec().into(), 0).ok_or("Schrift defekt");
+    let fonts = [font(NORMAL)?, font(FETT)?];
+    let anzahl = seiten.len();
+    for (i, mut elemente) in seiten.into_iter().enumerate() {
+        elemente.push(Element::Text {
+            x: LINKS, y: 812.0, gr: 7.5, fett: false,
+            text: format!("Rechnung {} · Seite {} von {anzahl}", e.nummer.trim(), i + 1),
+        });
+        let mut seite = doc.start_page_with(PageSettings::from_wh(BREITE, HOEHE).unwrap());
+        let mut f = seite.surface();
+        for el in elemente {
+            match el {
+                Element::Text { x, y, gr, fett, text } => {
+                    f.set_stroke(None);
+                    f.set_fill(Some(Fill { paint: rgb::Color::new(0, 0, 0).into(), ..Default::default() }));
+                    f.draw_text(Point::from_xy(x, y), fonts[fett as usize].clone(), gr, &text, false, TextDirection::LeftToRight);
+                }
+                Element::Linie { y } => {
+                    let mut p = PathBuilder::new();
+                    p.move_to(LINKS, y);
+                    p.line_to(RECHTS, y);
+                    f.set_fill(None);
+                    f.set_stroke(Some(Stroke { paint: rgb::Color::new(120, 120, 120).into(), width: 0.6, ..Default::default() }));
+                    f.draw_path(&p.finish().unwrap());
+                }
+            }
+        }
+        f.finish();
+        seite.finish();
+    }
+
+    let jetzt = Local::now();
+    let versatz = jetzt.offset().local_minus_utc() / 60;
+    let zeitpunkt = DateTime::new(jetzt.year() as u16)
+        .month(jetzt.month() as u8).day(jetzt.day() as u8)
+        .hour(jetzt.hour() as u8).minute(jetzt.minute() as u8).second(jetzt.second() as u8)
+        .utc_offset_hour((versatz / 60) as i8).utc_offset_minute((versatz % 60).unsigned_abs() as u8);
+    let (datei, profil, version) = if ist_xrechnung(e) { ("xrechnung.xml", "XRECHNUNG", "3.0") } else { ("factur-x.xml", "EN 16931", "1.0") };
+    let fx = Namespace::new("fx", "urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#");
+    let mut schema = Schema::new(fx.clone()).name("Factur-X PDFA Extension Schema");
+    let mut meta = Metadata::new()
+        .title(format!("Rechnung {}", e.nummer.trim()))
+        .authors(vec![s.name.trim().into()])
+        .creator("ERechnung".into())
+        .language("de".into())
+        .creation_date(zeitpunkt);
+    for (feld, wert, text) in [
+        ("DocumentType", "INVOICE", "Type of the embedded XML"),
+        ("DocumentFileName", datei, "File name of the embedded XML"),
+        ("Version", version, "Version of the Factur-X profile"),
+        ("ConformanceLevel", profil, "Conformance level of the invoice"),
+    ] {
+        schema = schema.property(PropertyDescription::new(feld, SimpleType::Text, text));
+        meta = meta.custom_xmp_property(fx.property(feld, wert));
+    }
+    doc.set_metadata(meta.custom_xmp_schema(schema));
+    doc.embed_file(EmbeddedFile {
+        path: datei.into(),
+        mime_type: MimeType::new("text/xml"),
+        description: Some("Rechnungsdaten (EN 16931)".into()),
+        association_kind: AssociationKind::Alternative,
+        data: xml(s, e, r).into_bytes().into(),
+        modification_date: Some(zeitpunkt),
+        compress: None,
+        location: None,
+    });
+    doc.finish().map_err(|f| format!("Das PDF konnte nicht erstellt werden. Enthält ein Feld ungewöhnliche Zeichen, z. B. Emojis? ({f:?})"))
+}
