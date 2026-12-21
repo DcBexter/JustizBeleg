@@ -1,12 +1,12 @@
 [package]
 name = "erechnung"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 description = "E-Rechnungen (ZUGFeRD / XRechnung) für Gerichtssachverständige nach JVEG"
 
 [dependencies]
 chrono = "0.4.46"
-dirs = "6"
+dirs = "7"
 eframe = "0.38.1"
 # Eigene XMP-Felder (für ZUGFeRD Pflicht) sind erst nach 0.8.2 dazugekommen.
 krilla = { git = "https://github.com/LaurenzV/krilla", rev = "8b288fdbc79a672290dbe133789a09bb86d6a87e" }

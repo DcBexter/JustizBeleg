@@ -36,4 +36,6 @@ cargo run
 cargo run -- --selftest beispiele   # Beispielrechnungen für Validatoren
 ```
 
+Renovate sammelt alle Updates und mergt sie einmal im Monat automatisch, sofern der Build grün ist.
+
 Ein Tag `v*` baut und veröffentlicht ein Release. Die Schrift Liberation Sans steht unter der SIL Open Font License (`assets/`).
