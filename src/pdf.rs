@@ -146,8 +146,12 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
     let zeitraum = if r.von == r.bis { datum_text(r.von) } else { format!("{} – {}", datum_text(r.von), datum_text(r.bis)) };
     let mut daten = vec![
         ("Rechnungsnummer", e.nummer.trim().to_string()), ("Rechnungsdatum", datum_text(r.datum)),
-        ("Leistungszeitraum", zeitraum), ("Aktenzeichen", e.aktenzeichen.trim().into()),
+        ("Leistungszeitraum", zeitraum),
     ];
+    let bezug = e.aktenzeichen.trim();
+    if !bezug.is_empty() {
+        daten.push((if e.jveg { "Aktenzeichen" } else { "Auftrag" }, bezug.into()));
+    }
     if !g.leitweg_id.trim().is_empty() {
         daten.push(("Leitweg-ID", g.leitweg_id.trim().into()));
     }
@@ -169,9 +173,11 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
     b.y = b.y.max(ende_anschrift).max(245.0) + 30.0;
     b.text(LINKS, 15.0, true, "Rechnung");
     b.y += 17.0;
-    for zeile in b.umbruch(&format!("Vergütung nach dem JVEG in der Sache {}", e.aktenzeichen.trim()), 10.0, false, RECHTS - LINKS) {
-        b.text(LINKS, 10.0, false, &zeile);
-        b.y += 13.0;
+    if e.jveg {
+        for zeile in b.umbruch(&format!("Vergütung nach dem JVEG in der Sache {bezug}"), 10.0, false, RECHTS - LINKS) {
+            b.text(LINKS, 10.0, false, &zeile);
+            b.y += 13.0;
+        }
     }
     b.y += 15.0;
 
@@ -201,7 +207,7 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
         b.linie();
         b.y += 14.0;
         let mut summen = vec![("Zeitaufwand gesamt", z.erfasst)];
-        if e.schluss {
+        if e.rundet() {
             if z.bisher > 0 {
                 summen.push(("Bereits in früheren Rechnungen abgerechnet", z.bisher));
             }

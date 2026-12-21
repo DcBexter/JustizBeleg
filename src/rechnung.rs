@@ -1,4 +1,4 @@
-//! Eingaben, Berechnung nach JVEG und Ausgabe als EN-16931-XML (Syntax CII).
+//! Eingaben, Berechnung (wahlweise nach JVEG) und Ausgabe als EN-16931-XML (Syntax CII).
 
 use chrono::{Datelike, Days, Local, NaiveDate};
 use rust_decimal::{Decimal, RoundingStrategy::MidpointAwayFromZero};
@@ -22,6 +22,8 @@ pub struct Stammdaten {
     pub zahlungsziel: String,
     pub ordner: String,
     pub letzte_nummer: String,
+    /// Freie Abrechnung statt Vergütung nach JVEG.
+    pub ohne_jveg: bool,
     pub gerichte: Vec<Gericht>,
 }
 
@@ -35,7 +37,8 @@ pub struct Gericht {
     pub leitweg_id: String,
 }
 
-#[derive(Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
 pub struct Termin {
     pub datum: String,
     pub text: String,
@@ -44,12 +47,14 @@ pub struct Termin {
 }
 
 impl Termin {
-    pub fn neu() -> Self {
-        Self { datum: heute(), text: "Gerichtstermin".into(), reise: String::new(), arbeit: String::new() }
+    pub fn neu(jveg: bool) -> Self {
+        let text = if jveg { "Gerichtstermin" } else { "Termin" };
+        Self { datum: heute(), text: text.into(), reise: String::new(), arbeit: String::new() }
     }
 }
 
-#[derive(Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
 pub struct Auslage {
     pub text: String,
     pub menge: String,
@@ -61,8 +66,11 @@ pub struct Auslage {
     pub ust: u32,
 }
 
-#[derive(Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
 pub struct Eingabe {
+    /// Vergütung nach JVEG: Rundung, Pflicht-Aktenzeichen und Hinweise auf die Paragrafen.
+    pub jveg: bool,
     pub nummer: String,
     pub datum: String,
     pub aktenzeichen: String,
@@ -74,6 +82,12 @@ pub struct Eingabe {
     /// In früheren Rechnungen zu dieser Sache schon abgerechnete Zeit.
     pub bisher: String,
     pub auslagen: Vec<Auslage>,
+}
+
+impl Eingabe {
+    pub fn rundet(&self) -> bool {
+        self.jveg && self.schluss
+    }
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -222,9 +236,9 @@ pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
             ));
         }
         let bisher = minuten(&e.bisher).map_err(|f| format!("Bereits abgerechnete Zeit: {f}"))?;
-        let z = abrechnen(erfasst, bisher, e.schluss);
+        let z = abrechnen(erfasst, bisher, e.rundet());
         details.push(format!("Zeitaufwand gesamt {} Std.", zeit_text(erfasst)));
-        if e.schluss {
+        if e.rundet() {
             if bisher > 0 {
                 details.push(format!("bereits abgerechnet {} Std.", zeit_text(bisher)));
             }
@@ -234,7 +248,7 @@ pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
         let min = Decimal::from(z.abgerechnet);
         let glatt = z.abgerechnet % 30 == 0;
         positionen.push(Position {
-            name: "Honorar des Sachverständigen (§ 9 JVEG)".into(),
+            name: if e.jveg { "Honorar nach Zeitaufwand (§ 9 JVEG)" } else { "Honorar nach Zeitaufwand" }.into(),
             detail: details.join("; "),
             menge: if glatt { min / Decimal::from(60) } else { min },
             einheit: if glatt { "HUR" } else { "MIN" },
@@ -340,13 +354,15 @@ pub fn maengel(s: &Stammdaten, e: &Eingabe) -> Vec<String> {
     for (wert, was) in [
         (&s.name, "Meine Daten: Name"), (&s.strasse, "Meine Daten: Straße"), (&s.plz, "Meine Daten: PLZ"),
         (&s.ort, "Meine Daten: Ort"), (&s.telefon, "Meine Daten: Telefon"), (&s.email, "Meine Daten: E-Mail"),
-        (&s.iban, "Meine Daten: IBAN"), (&e.nummer, "Rechnungsnummer"), (&g.name, "Gericht: Name"),
-        (&g.strasse, "Gericht: Straße"), (&g.plz, "Gericht: PLZ"), (&g.ort, "Gericht: Ort"),
-        (&e.aktenzeichen, "Aktenzeichen"),
+        (&s.iban, "Meine Daten: IBAN"), (&e.nummer, "Rechnungsnummer"), (&g.name, "Empfänger: Name"),
+        (&g.strasse, "Empfänger: Straße"), (&g.plz, "Empfänger: PLZ"), (&g.ort, "Empfänger: Ort"),
     ] {
         if wert.trim().is_empty() {
             m.push(format!("{was} fehlt"));
         }
+    }
+    if e.jveg && e.aktenzeichen.trim().is_empty() {
+        m.push("Aktenzeichen fehlt".into());
     }
     if s.steuernummer.trim().is_empty() && s.ust_id.trim().is_empty() {
         m.push("Meine Daten: Steuernummer oder USt-IdNr. fehlt".into());
@@ -366,7 +382,7 @@ pub fn maengel(s: &Stammdaten, e: &Eingabe) -> Vec<String> {
         m.push("Meine Daten: Zahlungsziel bitte als ganze Tage eingeben".into());
     }
     if !g.leitweg_id.trim().is_empty() && !leitweg_ok(&g.leitweg_id) {
-        m.push("Gericht: Die Leitweg-ID enthält einen Tippfehler (Prüfziffer stimmt nicht)".into());
+        m.push("Empfänger: Die Leitweg-ID enthält einen Tippfehler (Prüfziffer stimmt nicht)".into());
     }
     m
 }
@@ -393,6 +409,7 @@ pub fn xml(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> String {
     let g = &e.gericht;
     let xr = ist_xrechnung(e);
     let leitweg = esc(&kompakt(&g.leitweg_id));
+    let az = esc(&e.aktenzeichen);
 
     let zeilen: String = r.positionen.iter().enumerate().map(|(i, p)| {
         let beschreibung = if p.detail.is_empty() { String::new() } else { format!("<ram:Description>{}</ram:Description>", esc(&p.detail)) };
@@ -435,8 +452,7 @@ pub fn xml(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> String {
   <rsm:ExchangedDocument>
     <ram:ID>{nummer}</ram:ID>
     <ram:TypeCode>380</ram:TypeCode>
-    <ram:IssueDateTime>{datum}</ram:IssueDateTime>
-    <ram:IncludedNote><ram:Content>Vergütung nach JVEG, Aktenzeichen {az}</ram:Content></ram:IncludedNote>
+    <ram:IssueDateTime>{datum}</ram:IssueDateTime>{notiz}
   </rsm:ExchangedDocument>
   <rsm:SupplyChainTradeTransaction>{zeilen}
     <ram:ApplicableHeaderTradeAgreement>{referenz}
@@ -454,8 +470,7 @@ pub fn xml(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> String {
       <ram:BuyerTradeParty>
         <ram:Name>{k_name}</ram:Name>
         <ram:PostalTradeAddress><ram:PostcodeCode>{k_plz}</ram:PostcodeCode><ram:LineOne>{k_str}</ram:LineOne><ram:CityName>{k_ort}</ram:CityName><ram:CountryID>DE</ram:CountryID></ram:PostalTradeAddress>{k_adresse}
-      </ram:BuyerTradeParty>
-      <ram:BuyerOrderReferencedDocument><ram:IssuerAssignedID>{az}</ram:IssuerAssignedID></ram:BuyerOrderReferencedDocument>
+      </ram:BuyerTradeParty>{bezug}
     </ram:ApplicableHeaderTradeAgreement>
     <ram:ApplicableHeaderTradeDelivery>
       <ram:ActualDeliverySupplyChainEvent><ram:OccurrenceDateTime>{bis}</ram:OccurrenceDateTime></ram:ActualDeliverySupplyChainEvent>
@@ -481,7 +496,9 @@ pub fn xml(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> String {
         profil = if xr { "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0" } else { "urn:cen.eu:en16931:2017" },
         referenz = if xr { format!("<ram:BuyerReference>{leitweg}</ram:BuyerReference>") } else { String::new() },
         k_adresse = if xr { format!(r#"<ram:URIUniversalCommunication><ram:URIID schemeID="0204">{leitweg}</ram:URIID></ram:URIUniversalCommunication>"#) } else { String::new() },
-        nummer = esc(&e.nummer), datum = tag(r.datum), az = esc(&e.aktenzeichen),
+        notiz = if e.jveg { format!("\n    <ram:IncludedNote><ram:Content>Vergütung nach JVEG, Aktenzeichen {az}</ram:Content></ram:IncludedNote>") } else { String::new() },
+        bezug = if az.is_empty() { String::new() } else { format!("\n      <ram:BuyerOrderReferencedDocument><ram:IssuerAssignedID>{az}</ram:IssuerAssignedID></ram:BuyerOrderReferencedDocument>") },
+        nummer = esc(&e.nummer), datum = tag(r.datum),
         v_name = esc(&s.name), tel = esc(&s.telefon), mail = esc(&s.email),
         v_plz = esc(&s.plz), v_str = esc(&s.strasse), v_ort = esc(&s.ort),
         k_name = esc(&g.name), k_plz = esc(&g.plz), k_str = esc(&g.strasse), k_ort = esc(&g.ort),
@@ -512,6 +529,7 @@ pub fn beispiel() -> (Stammdaten, Eingabe) {
         datum: t(datum), text: t("Gerichtstermin"), reise: t(reise), arbeit: t(arbeit),
     };
     let e = Eingabe {
+        jveg: true,
         nummer: t("2027-001"), datum: t("20.01.2027"), aktenzeichen: t("12 O 345/26"),
         gericht: Gericht {
             name: t("Landgericht Musterstädt"), strasse: t("Gerichtsplatz 1"), plz: t("12345"),
@@ -562,6 +580,20 @@ mod tests {
         assert_eq!((r.positionen[0].menge, r.positionen[0].einheit, r.positionen[0].netto), (dez("55"), "MIN", dez("110.00")));
         let s: Vec<_> = r.steuern.iter().map(|s| (s.satz, s.basis, s.betrag)).collect();
         assert_eq!(s, [(19, dez("145.70"), dez("27.68")), (7, dez("50.00"), dez("3.50"))]);
+    }
+
+    #[test]
+    fn ohne_jveg_kein_runden_und_kein_aktenzeichen() {
+        let (s, mut e) = beispiel();
+        e.termine[1].arbeit = "0:20".into(); // 0:55 + 0:40 = 1:35
+        assert_eq!(berechne(&e).unwrap().zeit.unwrap().abgerechnet, 120);
+        e.jveg = false;
+        e.aktenzeichen.clear();
+        assert!(maengel(&s, &e).is_empty());
+        let r = berechne(&e).unwrap();
+        assert_eq!(r.zeit.unwrap().abgerechnet, 95);
+        let x = xml(&s, &e, &r);
+        assert!(!x.contains("JVEG, Akten") && !x.contains("§ 8") && !x.contains("§ 9") && !x.contains("BuyerOrder"));
     }
 
     #[test]

@@ -1,41 +1,55 @@
 # ERechnung
 
-Kleines Programm für Gerichtssachverständige: Termine, Zeiten und Fahrtkosten eintragen, E-Rechnung bekommen.
+E-Rechnungen schreiben, ohne Buchhaltungsprogramm und ohne Abo: Termine, Zeiten und Auslagen eintragen, auf „E-Rechnung erstellen“ klicken, fertig.
 
-## Installation
+Gedacht für alle, die **nach Zeit abrechnen**: Sachverständige, Dolmetscher, Berater, Freiberufler, Dozenten, Handwerker. Wer für Gerichte arbeitet, bekommt die Rundungsregeln des JVEG gleich dazu.
 
-Unter [Releases](../../releases/latest) herunterladen, eine Installation ist nicht nötig:
+## Herunterladen
+
+Unter [Releases](../../releases/latest), eine Installation ist nicht nötig:
 
 - **Windows:** `ERechnung.exe` starten. Das Programm ist nicht signiert, daher warnt Windows beim ersten Start: „Weitere Informationen“ → „Trotzdem ausführen“.
 - **Linux:** `ERechnung-linux-x86_64.tar.gz` entpacken und `./erechnung` starten.
 
-## Was es erzeugt
+## So geht’s
 
-- `Rechnung_<Nummer>.pdf`: ZUGFeRD, also ein normales PDF mit eingebetteten Rechnungsdaten
-- `Rechnung_<Nummer>.xml`: dieselben Daten als XRechnung, sobald eine Leitweg-ID eingetragen ist
+1. **Meine Daten** einmal ausfüllen: Anschrift, Steuernummer, IBAN, Stundensatz. Dort steht auch, ob nach JVEG abgerechnet wird.
+2. **Rechnung schreiben:** Empfänger eintragen. Er wird gespeichert und lässt sich beim nächsten Mal auswählen.
+3. **Termine** mit Fahrzeit und Arbeitszeit eintragen, minutengenau, zum Beispiel `0:55`.
+4. **Auslagen** hinzufügen: Kilometergeld, Fahrkarten, Sonstiges.
+5. Unten steht laufend der Betrag. **E-Rechnung erstellen** speichert die Rechnung, **Rechnung ansehen** öffnet sie.
 
-Welches Format und welchen Einreichungsweg das Gericht annimmt, bitte dort erfragen. Das ist je nach Bundesland verschieden.
+Die nächste Rechnungsnummer schlägt das Programm selbst vor.
+
+Unter **Meine Rechnungen** stehen alle Rechnungen aus dem Rechnungsordner. Dort lässt sich jede ansehen, als **Vorlage** für eine neue übernehmen oder **bearbeiten**. Bearbeiten ersetzt die vorhandenen Dateien und ist deshalb nur für Rechnungen gedacht, die noch nicht verschickt sind.
+
+## Welche Datei verschicken?
+
+| Datei | Format | Wofür |
+|---|---|---|
+| `Rechnung_….pdf` | ZUGFeRD | Der Normalfall: ein lesbares PDF, in dem die Rechnungsdaten als XML stecken. Für sich allein eine vollständige E-Rechnung. |
+| `Rechnung_….xml` | XRechnung | Für Behörden, die nur reine XRechnung annehmen. Entsteht, sobald eine Leitweg-ID eingetragen ist. |
+
+Es wird immer nur **eine** der beiden Dateien eingereicht. Welche und auf welchem Weg, sagt der Empfänger. Bei Gerichten ist das je nach Bundesland verschieden.
 
 ## Wie gerechnet wird
 
-- **Zeit:** Alle Termine werden minutengenau addiert. Nur wenn der letzte Termin dabei ist, wird die *Gesamtzeit* gerundet (§ 8 Abs. 2 JVEG): eine angefangene Stunde zählt bis 30 Minuten halb, darüber voll.
-- **Teilrechnungen:** Häkchen „Der letzte Termin ist dabei“ entfernen, dann wird nichts gerundet. In der Schlussrechnung die schon abgerechnete Zeit eintragen.
-- **Umsatzsteuer:** Bei Auslagen lässt sich die im Preis enthaltene USt (7 % oder 19 %) herausrechnen. Der Satz auf der Rechnung ist je Auslage wählbar (19 % oder 7 %), das Honorar hat immer 19 %.
+- **Umsatzsteuer:** Das Honorar hat 19 %. Bei Auslagen ist der Satz je Zeile wählbar (19 % oder 7 %), und im Preis enthaltene USt lässt sich herausrechnen, etwa die 7 % einer Fahrkarte.
+- **Zeit:** Abgerechnet wird auf die Minute genau.
+- **Mit JVEG:** Ist der letzte Termin dabei, wird die *Gesamtzeit* nach § 8 Abs. 2 JVEG gerundet: die letzte angefangene Stunde zählt bis 30 Minuten halb, darüber voll. Bei Teilrechnungen das Häkchen entfernen und in der Schlussrechnung die schon abgerechnete Zeit eintragen.
 
-Das Programm prüft Rechenweg und Format, ersetzt aber keine Steuerberatung.
+## Was es nicht kann
 
-## Daten
+- Rechnungen ohne Umsatzsteuer, also Kleinunternehmer, Steuerbefreiungen und Reverse Charge
+- Rechnungen ins Ausland oder in anderen Währungen
+- Gutschriften, Rabatte, Anzahlungen und förmliche Korrekturen schon verschickter Rechnungen
 
-Alles bleibt auf dem eigenen Computer: unter Windows in `%APPDATA%\ERechnung`, unter Linux in `~/.config/ERechnung`.
+Das Programm ersetzt keine Steuerberatung.
 
-## Entwicklung
+## Datenschutz
 
-```
-cargo test
-cargo run
-cargo run -- --selftest beispiele   # Beispielrechnungen für Validatoren
-```
+Alles bleibt auf dem eigenen Computer, das Programm geht nicht ins Internet. Die eigenen Angaben und die Eingaben zu jeder Rechnung liegen unter Windows in `%APPDATA%\ERechnung`, unter Linux in `~/.config/ERechnung`.
 
-Renovate sammelt alle Updates und mergt sie einmal im Monat automatisch, sofern der Build grün ist.
+---
 
-Ein Tag `v*` baut und veröffentlicht ein Release. Die Schrift Liberation Sans steht unter der SIL Open Font License (`assets/`).
+Mitentwickeln: [CONTRIBUTING.md](CONTRIBUTING.md)
