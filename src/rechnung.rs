@@ -25,6 +25,8 @@ pub struct Stammdaten {
     /// Freie Abrechnung statt Vergütung nach JVEG.
     pub ohne_jveg: bool,
     pub gerichte: Vec<Gericht>,
+    /// Schriftgröße als Faktor, 0 = noch nie geändert.
+    pub zoom: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
@@ -37,7 +39,7 @@ pub struct Gericht {
     pub leitweg_id: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 pub struct Termin {
     pub datum: String,
@@ -53,7 +55,7 @@ impl Termin {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 pub struct Auslage {
     pub text: String,
@@ -66,7 +68,7 @@ pub struct Auslage {
     pub ust: u32,
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 pub struct Eingabe {
     /// Vergütung nach JVEG: Rundung, Pflicht-Aktenzeichen und Hinweise auf die Paragrafen.
@@ -142,25 +144,28 @@ fn cent(d: Decimal) -> Decimal {
 }
 
 pub fn datum(s: &str) -> Result<NaiveDate, String> {
-    NaiveDate::parse_from_str(s.trim(), "%d.%m.%Y")
+    let t = s.trim();
+    // Auch „5.1.27“ annehmen.
+    let kurz = t.rsplit('.').next().is_some_and(|j| j.len() == 2);
+    NaiveDate::parse_from_str(t, if kurz { "%d.%m.%y" } else { "%d.%m.%Y" })
         .ok()
         .filter(|d| (2000..2100).contains(&d.year()))
         .ok_or(format!("„{s}“ ist kein Datum (Beispiel: 15.01.2027)"))
 }
 
-/// Zeit als Std:Min in Minuten. „2“ wird abgelehnt, weil Stunden oder Minuten gemeint sein können.
+/// Zeit als „Std:Min“ in Minuten; ein leerer Teil zählt als 0. Beide Teile kommen aus getrennten Feldern,
+/// deshalb ist „1:5“ eindeutig 1 Std. 5 Min. und „0:90“ erlaubt.
 pub fn minuten(s: &str) -> Result<u32, String> {
-    let s = s.trim();
-    if s.is_empty() {
+    if s.trim().is_empty() {
         return Ok(0);
     }
-    let ziffern = |t: &str, max: usize| !t.is_empty() && t.len() <= max && t.bytes().all(|b| b.is_ascii_digit());
+    let teil = |t: &str| {
+        let t = t.trim();
+        if t.is_empty() { Some(0) } else { t.parse::<u32>().ok().filter(|_| t.len() <= 3 && t.bytes().all(|b| b.is_ascii_digit())) }
+    };
     s.split_once(':')
-        .filter(|(h, m)| ziffern(h, 4) && m.len() == 2 && ziffern(m, 2))
-        .and_then(|(h, m)| Some((h.parse::<u32>().ok()?, m.parse::<u32>().ok()?)))
-        .filter(|(_, m)| *m < 60)
-        .map(|(h, m)| h * 60 + m)
-        .ok_or(format!("„{s}“ bitte als Stunden:Minuten eingeben (Beispiel: 0:55)"))
+        .and_then(|(h, m)| Some(teil(h)? * 60 + teil(m)?))
+        .ok_or("Bitte Stunden und Minuten als ganze Zahlen eingeben (Beispiel: 0 Std. 55 Min.)".into())
 }
 
 pub fn zeit_text(min: u32) -> String {
@@ -354,12 +359,14 @@ pub fn maengel(s: &Stammdaten, e: &Eingabe) -> Vec<String> {
     for (wert, was) in [
         (&s.name, "Meine Daten: Name"), (&s.strasse, "Meine Daten: Straße"), (&s.plz, "Meine Daten: PLZ"),
         (&s.ort, "Meine Daten: Ort"), (&s.telefon, "Meine Daten: Telefon"), (&s.email, "Meine Daten: E-Mail"),
-        (&s.iban, "Meine Daten: IBAN"), (&e.nummer, "Rechnungsnummer"), (&g.name, "Empfänger: Name"),
-        (&g.strasse, "Empfänger: Straße"), (&g.plz, "Empfänger: PLZ"), (&g.ort, "Empfänger: Ort"),
+        (&s.iban, "Meine Daten: IBAN"), (&e.nummer, "Rechnungsnummer"),
     ] {
         if wert.trim().is_empty() {
             m.push(format!("{was} fehlt"));
         }
+    }
+    if [&g.name, &g.strasse, &g.plz, &g.ort].iter().any(|w| w.trim().is_empty()) {
+        m.push("Bitte einen Empfänger mit vollständiger Anschrift auswählen".into());
     }
     if e.jveg && e.aktenzeichen.trim().is_empty() {
         m.push("Aktenzeichen fehlt".into());
@@ -604,10 +611,11 @@ mod tests {
             assert!(zahl(falsch).is_err(), "{falsch}");
         }
         assert_eq!((minuten("0:55"), minuten("12:05"), minuten("")), (Ok(55), Ok(725), Ok(0)));
-        for falsch in ["2", "1:60", "1:5", "1,5", ":30", "-1:00", "+1:00"] {
+        assert_eq!((minuten("1:5"), minuten(":30"), minuten("2:"), minuten("0:90")), (Ok(65), Ok(30), Ok(120), Ok(90)));
+        for falsch in ["2", "1,5:", "0:5a", "-1:00", "+1:00", "1:2:3"] {
             assert!(minuten(falsch).is_err(), "{falsch}");
         }
-        assert!(datum("31.02.2027").is_err() && datum("1.1.27").is_err() && datum("1.1.2027").is_ok());
+        assert!(datum("31.02.2027").is_err() && datum("1.1.277").is_err() && datum("1.1.2027") == datum("01.01.27") && datum("1.1.27").is_ok());
         assert_eq!((zahl_text(dez("1234567.5"), 2), zahl_text(dez("85"), 0)), ("1.234.567,50".into(), "85".into()));
         assert_eq!((naechste_nummer("2027-009"), naechste_nummer("abc")), ("2027-010".into(), String::new()));
     }

@@ -14,7 +14,7 @@ use krilla::text::{Font, TextDirection};
 use krilla::{Document, SerializeSettings};
 
 pub const NORMAL: &[u8] = include_bytes!("../assets/LiberationSans-Regular.ttf");
-const FETT: &[u8] = include_bytes!("../assets/LiberationSans-Bold.ttf");
+pub const FETT: &[u8] = include_bytes!("../assets/LiberationSans-Bold.ttf");
 
 const BREITE: f32 = 595.0;
 const HOEHE: f32 = 842.0;

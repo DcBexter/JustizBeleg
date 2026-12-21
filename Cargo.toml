@@ -2,7 +2,7 @@
 name = "erechnung"
 version = "1.0.1"
 edition = "2024"
-description = "E-Rechnungen (ZUGFeRD / XRechnung) für Gerichtssachverständige nach JVEG"
+description = "E-Rechnungen (ZUGFeRD / XRechnung) für alle, die nach Zeit abrechnen"
 
 [dependencies]
 chrono = "0.4.46"
@@ -14,6 +14,13 @@ rust_decimal = "1.43"
 rustybuzz = "0.20.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1.34"
+
+[package.metadata.winresource]
+ProductName = "ERechnung"
+FileDescription = "ERechnung"
 
 [profile.release]
 lto = "thin"

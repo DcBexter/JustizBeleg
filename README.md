@@ -1,6 +1,6 @@
 # ERechnung
 
-E-Rechnungen schreiben, ohne Buchhaltungsprogramm und ohne Abo: Termine, Zeiten und Auslagen eintragen, auf „E-Rechnung erstellen“ klicken, fertig.
+E-Rechnungen schreiben, ohne Buchhaltungsprogramm und ohne Abo: Termine, Zeiten und Auslagen eintragen, auf „Rechnung erstellen“ klicken, fertig.
 
 Gedacht für alle, die **nach Zeit abrechnen**: Sachverständige, Dolmetscher, Berater, Freiberufler, Dozenten, Handwerker. Wer für Gerichte arbeitet, bekommt die Rundungsregeln des JVEG gleich dazu.
 
@@ -8,20 +8,22 @@ Gedacht für alle, die **nach Zeit abrechnen**: Sachverständige, Dolmetscher, B
 
 Unter [Releases](../../releases/latest), eine Installation ist nicht nötig:
 
-- **Windows:** `ERechnung.exe` starten. Das Programm ist nicht signiert, daher warnt Windows beim ersten Start: „Weitere Informationen“ → „Trotzdem ausführen“.
+- **Windows:** `ERechnung.exe` starten. Solange das Programm nicht signiert ist, warnt Windows beim ersten Start: „Weitere Informationen“ → „Trotzdem ausführen“.
 - **Linux:** `ERechnung-linux-x86_64.tar.gz` entpacken und `./erechnung` starten.
 
 ## So geht’s
 
 1. **Meine Daten** einmal ausfüllen: Anschrift, Steuernummer, IBAN, Stundensatz. Dort steht auch, ob nach JVEG abgerechnet wird.
-2. **Rechnung schreiben:** Empfänger eintragen. Er wird gespeichert und lässt sich beim nächsten Mal auswählen.
-3. **Termine** mit Fahrzeit und Arbeitszeit eintragen, minutengenau, zum Beispiel `0:55`.
-4. **Auslagen** hinzufügen: Kilometergeld, Fahrkarten, Sonstiges.
-5. Unten steht laufend der Betrag. **E-Rechnung erstellen** speichert die Rechnung, **Rechnung ansehen** öffnet sie.
+2. **Rechnung schreiben:** Empfänger auswählen oder neu anlegen. Unter **Empfänger** stehen alle gespeicherten.
+3. **Termine** mit Fahrzeit und Arbeitszeit eintragen, auf die Minute genau.
+4. **Fahrtkosten und Auslagen** hinzufügen: Kilometergeld, Fahrkarten, Sonstiges.
+5. Unten steht laufend der Betrag. **Rechnung erstellen** speichert die Rechnung und bietet an, sie anzusehen.
+
+Die Schriftgröße lässt sich oben im Menüband ändern.
 
 Die nächste Rechnungsnummer schlägt das Programm selbst vor.
 
-Unter **Meine Rechnungen** stehen alle Rechnungen aus dem Rechnungsordner. Dort lässt sich jede ansehen, als **Vorlage** für eine neue übernehmen oder **bearbeiten**. Bearbeiten ersetzt die vorhandenen Dateien und ist deshalb nur für Rechnungen gedacht, die noch nicht verschickt sind.
+Unter **Meine Rechnungen** stehen alle Rechnungen aus dem Rechnungsordner. Dort lässt sich jede ansehen, als **Vorlage** für eine neue übernehmen oder **ändern**. Ändern ersetzt die vorhandenen Dateien und ist deshalb nur für Rechnungen gedacht, die noch nicht verschickt sind.
 
 ## Welche Datei verschicken?
 

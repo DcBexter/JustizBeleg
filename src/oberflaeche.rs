@@ -1,16 +1,39 @@
 use crate::rechnung::*;
 use crate::{dateiname, pdf, schreiben, speichern};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Align2, Color32, FontFamily, FontId, RichText, Sense, Stroke, vec2};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+const NAME: &str = "ERechnung";
 const ROT: Color32 = Color32::from_rgb(180, 30, 30);
-const GRUEN: Color32 = Color32::from_rgb(20, 110, 50);
+const GRUEN: Color32 = Color32::from_rgb(15, 105, 45);
+const BLAU: Color32 = Color32::from_rgb(0, 95, 184);
+const HELLBLAU: Color32 = Color32::from_rgb(204, 228, 247);
+const GRAU: Color32 = Color32::from_gray(85);
+const HINTERGRUND: Color32 = Color32::from_gray(243);
+const RAND: Color32 = Color32::from_gray(210);
+
+/// Zeichen aus der Symbolschrift Phosphor. Neue Symbole müssen erst in die Auswahl unter `assets`.
+mod symbol {
+    pub const SCHREIBEN: &str = "\u{e34c}";
+    pub const LISTE: &str = "\u{e710}";
+    pub const ADRESSEN: &str = "\u{e6f8}";
+    pub const PERSON: &str = "\u{e4c4}";
+    pub const NEU: &str = "\u{e236}";
+    pub const ANSEHEN: &str = "\u{e220}";
+    pub const ORDNER: &str = "\u{e256}";
+    pub const GROESSER: &str = "\u{e310}";
+    pub const KLEINER: &str = "\u{e30e}";
+    pub const HILFE: &str = "\u{e3e8}";
+    pub const FERTIG: &str = "\u{e184}";
+    pub const ACHTUNG: &str = "\u{e4e2}";
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Seite {
     Rechnung,
     Liste,
+    Empfaenger,
     Daten,
 }
 
@@ -21,20 +44,45 @@ struct Eintrag {
     betrag: String,
 }
 
+/// Was nach der Rückfrage zu einer angefangenen Rechnung passieren soll.
+#[derive(Clone)]
+enum Danach {
+    Neu(Gericht),
+    Bearbeiten(Box<Eingabe>, PathBuf),
+    Vorlage(Box<Eingabe>),
+    Schliessen,
+}
+
+enum Dialog {
+    Hinweis(String, Vec<String>),
+    /// Dateien der gerade erstellten Rechnung, das PDF zuerst.
+    Fertig(Vec<PathBuf>),
+    Ersetzen,
+    Verwerfen(Danach),
+    /// Platz in der Liste (`None` = neu), Eingaben, Fehler
+    Empfaenger(Option<usize>, Gericht, Vec<String>),
+    Loeschen(usize),
+    Hilfe,
+}
+
 struct App {
     s: Stammdaten,
     e: Eingabe,
+    /// Stand beim Laden oder letzten Speichern, um ungespeicherte Änderungen zu erkennen.
+    stand: Eingabe,
     seite: Seite,
-    /// Die Rechnung im Formular gibt es schon und wird beim Speichern ersetzt.
-    bearbeiten: bool,
+    /// PDF der Rechnung im Formular, falls es sie schon gibt. Speichern ersetzt sie dann.
+    vorhanden: Option<PathBuf>,
     liste: Vec<Eintrag>,
-    meldung: Option<Result<String, String>>,
-    /// Zuletzt erstellte Rechnung, das PDF zuerst.
-    dateien: Vec<PathBuf>,
+    dialog: Option<Dialog>,
+    /// Der Dialog wird zum ersten Mal gezeigt: Die wichtigste Schaltfläche bekommt den Fokus.
+    dialog_neu: bool,
+    status: String,
+    schliessen: bool,
 }
 
 fn datei() -> PathBuf {
-    let ordner = std::env::var_os("ERECHNUNG_DATEN").map(PathBuf::from).or_else(|| dirs::config_dir().map(|d| d.join("ERechnung")));
+    let ordner = std::env::var_os("ERECHNUNG_DATEN").map(PathBuf::from).or_else(|| dirs::config_dir().map(|d| d.join(NAME)));
     ordner.unwrap_or_default().join("daten.json")
 }
 
@@ -89,41 +137,192 @@ fn leere_eingabe(s: &Stammdaten) -> Eingabe {
         jveg: !s.ohne_jveg,
         nummer: naechste_nummer(&s.letzte_nummer),
         datum: heute(),
-        aktenzeichen: String::new(),
-        gericht: Gericht::default(),
         stundensatz: s.stundensatz.clone(),
         termine: vec![Termin::neu(!s.ohne_jveg)],
         schluss: true,
-        bisher: String::new(),
-        auslagen: vec![],
+        ..Default::default()
     }
 }
 
-fn feld(ui: &mut egui::Ui, wert: &mut String, hinweis: &str, breite: f32) {
-    // Feste Größe: In Tabellen würde das Feld sonst auf die Breite der Überschrift schrumpfen.
-    ui.add_sized([breite, 28.0], egui::TextEdit::singleline(wert).hint_text(hinweis));
+// ---- Bausteine ----
+
+fn fett(text: impl Into<String>, groesse: f32) -> RichText {
+    RichText::new(text).size(groesse).family(FontFamily::Name("fett".into()))
 }
 
-fn zeile(ui: &mut egui::Ui, name: &str, wert: &mut String, hinweis: &str, breite: f32) {
+fn symbol_text(zeichen: &str, groesse: f32, farbe: Color32) -> RichText {
+    RichText::new(zeichen).size(groesse).color(farbe).family(FontFamily::Name("symbole".into()))
+}
+
+fn hinweis(ui: &mut egui::Ui, text: impl Into<String>) {
+    ui.label(RichText::new(text).color(GRAU));
+}
+
+fn hauptknopf(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.add(egui::Button::new(fett(text, 19.0).color(Color32::WHITE)).fill(BLAU).min_size(vec2(130.0, 44.0)))
+}
+
+fn knopf(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.add(egui::Button::new(text).min_size(vec2(0.0, 36.0)))
+}
+
+fn karte(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().fill(Color32::WHITE).stroke(Stroke::new(1.0, RAND)).corner_radius(8).inner_margin(16).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(fett(titel, 21.0));
+        ui.add_space(6.0);
+        inhalt(ui);
+    });
+    ui.add_space(12.0);
+}
+
+/// Schaltfläche im Menüband: großes Symbol, darunter bis zu zwei Zeilen Text.
+fn bandknopf(ui: &mut egui::Ui, zeichen: &str, titel: &str, gewaehlt: bool, an: bool) -> bool {
+    // Bei großer Schrift etwas schmaler, damit alle zehn Schaltflächen sichtbar bleiben.
+    let breite = (ui.ctx().content_rect().width() / 10.0 - 11.0).clamp(80.0, 94.0);
+    let (rect, r) = ui.allocate_exact_size(vec2(breite, 84.0), if an { Sense::click() } else { Sense::hover() });
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, an, gewaehlt, titel.replace('\n', " ")));
+    let fuellung = if gewaehlt { HELLBLAU } else if an && r.hovered() { Color32::from_gray(232) } else { Color32::TRANSPARENT };
+    let rahmen = if r.has_focus() { Stroke::new(2.0, BLAU) } else { Stroke::NONE };
+    let p = ui.painter();
+    p.rect(rect, 6.0, fuellung, rahmen, egui::StrokeKind::Inside);
+    let (farbe, text) = if an { (BLAU, Color32::from_gray(20)) } else { (Color32::from_gray(165), Color32::from_gray(140)) };
+    p.text(rect.center_top() + vec2(0.0, 22.0), Align2::CENTER_CENTER, zeichen, FontId::new(32.0, FontFamily::Name("symbole".into())), farbe);
+    for (i, zeile) in titel.split('\n').enumerate() {
+        p.text(rect.center_top() + vec2(0.0, 50.0 + 19.0 * i as f32), Align2::CENTER_CENTER, zeile, FontId::proportional(15.5), text);
+    }
+    an && r.clicked()
+}
+
+fn bandgruppe(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)) {
+    ui.vertical(|ui| {
+        let breite = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            inhalt(ui);
+        }).response.rect.width();
+        ui.allocate_ui_with_layout(vec2(breite, 18.0), egui::Layout::top_down(egui::Align::Center), |ui| {
+            ui.label(RichText::new(titel).size(13.0).color(GRAU));
+        });
+    });
+}
+
+/// Textfeld mit rotem Rahmen und Erklärung, sobald etwas Falsches darin steht.
+fn feld(ui: &mut egui::Ui, wert: &mut String, hinweis: &str, breite: f32, fehler: Option<String>) -> egui::Response {
+    ui.scope(|ui| {
+        if fehler.is_some() {
+            ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(2.0, ROT);
+        }
+        // Feste Größe: In Tabellen würde das Feld sonst auf die Breite der Überschrift schrumpfen.
+        let r = ui.add_sized([breite, 34.0], egui::TextEdit::singleline(wert).hint_text(hinweis).align(egui::Align2::LEFT_CENTER));
+        match fehler {
+            Some(f) => r.on_hover_text(f),
+            None => r,
+        }
+    }).inner
+}
+
+fn zeile(ui: &mut egui::Ui, name: &str, wert: &mut String, hinweis: &str, breite: f32, fehler: Option<String>) {
     let l = ui.label(name);
-    ui.add(egui::TextEdit::singleline(wert).hint_text(hinweis).desired_width(breite)).labelled_by(l.id);
+    feld(ui, wert, hinweis, breite, fehler).labelled_by(l.id);
     ui.end_row();
 }
 
-fn ust_wahl(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, wert: &mut u32, optionen: &[(u32, &str)]) {
-    let text = optionen.iter().find(|o| o.0 == *wert).map_or("", |o| o.1);
-    egui::ComboBox::from_id_salt(id).selected_text(text).width(110.0).show_ui(ui, |ui| {
-        for (w, t) in optionen {
-            ui.selectable_value(wert, *w, *t);
+/// Fehlertext, sofern überhaupt etwas eingetragen ist. Leere Felder meldet erst „Rechnung erstellen“.
+fn falsch<T>(wert: &str, pruefe: impl FnOnce(&str) -> Result<T, String>) -> Option<String> {
+    if wert.trim().is_empty() { None } else { pruefe(wert).err() }
+}
+
+fn datum_feld(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id) {
+    let fehler = falsch(wert, datum);
+    let r = feld(ui, wert, "TT.MM.JJJJ", 118.0, fehler).labelled_by(titel);
+    if r.lost_focus()
+        && let Ok(d) = datum(wert)
+    {
+        *wert = datum_text(d);
+    }
+}
+
+/// Getrennte Felder für Stunden und Minuten, gespeichert als „Std:Min“.
+fn zeit_feld(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id) {
+    let (h, m) = wert.split_once(':').unwrap_or((wert, ""));
+    let (mut h, mut m) = (h.to_string(), m.to_string());
+    let fehler = falsch(wert, minuten);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        let rh = feld(ui, &mut h, "0", 46.0, fehler.clone()).labelled_by(titel);
+        ui.label("Std.");
+        let rm = feld(ui, &mut m, "00", 46.0, fehler).labelled_by(titel);
+        ui.label("Min.");
+        if rh.changed() || rm.changed() {
+            // Wer aus Gewohnheit „0:55“ tippt, landet nach dem Doppelpunkt im Minutenfeld.
+            if let Some((a, b)) = h.clone().split_once(':') {
+                h = a.into();
+                if !b.is_empty() {
+                    m = b.into();
+                }
+                rm.request_focus();
+            }
+            *wert = if h.is_empty() && m.is_empty() { String::new() } else { format!("{h}:{m}") };
         }
     });
 }
 
+fn steuer_text(enthalten: u32, ust: u32) -> String {
+    match enthalten {
+        0 => format!("nichts abziehen, {ust} % berechnen"),
+        x => format!("{x} % abziehen, {ust} % berechnen"),
+    }
+}
+
+fn anschrift(g: &Gericht) -> String {
+    format!("{}, {} {}", g.strasse.trim(), g.plz.trim(), g.ort.trim())
+}
+
+// ---- Programm ----
+
 impl App {
+    fn zeige(&mut self, d: Dialog) {
+        self.dialog = Some(d);
+        self.dialog_neu = true;
+    }
+
+    fn fehler(&mut self, titel: &str, text: String) {
+        self.zeige(Dialog::Hinweis(titel.into(), vec![text]));
+    }
+
     fn daten_sichern(&mut self) {
         if let Err(f) = sichern(&datei(), &self.s) {
-            self.meldung = Some(Err(format!("Meine Daten konnten nicht gespeichert werden: {f}")));
+            self.fehler("Speichern hat nicht geklappt", format!("Die eigenen Angaben konnten nicht gespeichert werden: {f}"));
         }
+    }
+
+    fn gehe_zu(&mut self, seite: Seite) {
+        if self.seite == Seite::Daten {
+            self.daten_uebernehmen();
+        }
+        if seite == Seite::Liste {
+            self.liste = liste_laden(Path::new(self.s.ordner.trim()));
+        }
+        self.seite = seite;
+        self.status.clear();
+        self.daten_sichern();
+    }
+
+    /// Geänderte Vorgaben wirken auf die angefangene Rechnung, aber nie auf eine schon erstellte.
+    fn daten_uebernehmen(&mut self) {
+        if self.vorhanden.is_some() {
+            return;
+        }
+        let leer = leere_eingabe(&self.s);
+        if self.e == self.stand {
+            self.e = leer.clone();
+        } else {
+            self.e.jveg = leer.jveg;
+            if self.e.stundensatz.trim().is_empty() || self.e.stundensatz == self.stand.stundensatz {
+                self.e.stundensatz = leer.stundensatz.clone();
+            }
+        }
+        self.stand = leer;
     }
 
     /// Öffnet Datei oder Ordner mit dem Standardprogramm.
@@ -135,339 +334,719 @@ impl App {
             Err("nicht mehr vorhanden".into())
         };
         if let Err(f) = ergebnis {
-            self.meldung = Some(Err(format!("{} lässt sich nicht öffnen: {f}", p.display())));
+            self.fehler("Öffnen hat nicht geklappt", format!("{}: {f}", p.display()));
         }
+    }
+
+    fn ordner_oeffnen(&mut self) {
+        let ordner = PathBuf::from(self.s.ordner.trim());
+        let _ = std::fs::create_dir_all(&ordner);
+        self.oeffnen(&ordner);
+    }
+
+    /// Fragt nach, wenn im Formular noch etwas Ungespeichertes steht.
+    fn wechseln(&mut self, ziel: Danach) {
+        if self.e == self.stand { self.ausfuehren(ziel) } else { self.zeige(Dialog::Verwerfen(ziel)) }
+    }
+
+    fn ausfuehren(&mut self, ziel: Danach) {
+        self.stand = leere_eingabe(&self.s);
+        let mut status = String::new();
+        (self.e, self.vorhanden) = match ziel {
+            Danach::Neu(g) => (Eingabe { gericht: g, ..self.stand.clone() }, None),
+            Danach::Vorlage(e) => {
+                status = format!("Aus Rechnung {} übernommen. Bitte Termine und Auslagen anpassen.", e.nummer);
+                (Eingabe { nummer: self.stand.nummer.clone(), datum: heute(), ..*e }, None)
+            }
+            Danach::Bearbeiten(e, pdf) => {
+                self.stand = (*e).clone();
+                (*e, Some(pdf))
+            }
+            Danach::Schliessen => {
+                self.schliessen = true;
+                return;
+            }
+        };
+        self.gehe_zu(Seite::Rechnung);
+        self.status = status;
     }
 
     fn erstellen(&mut self) {
-        match speichern(Path::new(self.s.ordner.trim()), &self.s, &self.e, self.bearbeiten) {
-            Err(f) => self.meldung = Some(Err(f)),
+        let mut m = maengel(&self.s, &self.e);
+        m.extend(berechne(&self.e).err());
+        if !m.is_empty() {
+            return self.zeige(Dialog::Hinweis("Es fehlt noch etwas".into(), m));
+        }
+        if self.vorhanden.is_some() { self.zeige(Dialog::Ersetzen) } else { self.schreibe_rechnung() }
+    }
+
+    fn schreibe_rechnung(&mut self) {
+        match speichern(Path::new(self.s.ordner.trim()), &self.s, &self.e, self.vorhanden.is_some()) {
+            Err(f) => self.fehler("Die Rechnung wurde nicht gespeichert", f),
             Ok(dateien) => {
-                self.dateien = dateien;
-                self.meldung = None;
-                if !ist_xrechnung(&self.e) && self.e.jveg {
-                    self.meldung = Some(Ok("Ohne Leitweg-ID gibt es nur das ZUGFeRD-PDF. Für eine XRechnung bitte die Leitweg-ID beim Empfänger erfragen.".into()));
-                }
-                if let Err(f) = sichern(&eingabe_datei(&dateiname(&self.e.nummer)), &self.e) {
-                    self.meldung = Some(Ok(format!("Die Rechnung ist fertig, lässt sich später aber nicht bearbeiten: {f}")));
-                }
-                if !self.bearbeiten {
+                if self.vorhanden.is_none() {
                     self.s.letzte_nummer = self.e.nummer.trim().into();
                 }
-                let g = self.e.gericht.clone();
-                self.s.gerichte.retain(|x| x.name.trim() != g.name.trim());
-                self.s.gerichte.push(g);
-                self.s.gerichte.sort_by(|a, b| a.name.cmp(&b.name));
+                self.vorhanden = dateien.first().cloned();
+                self.stand = self.e.clone();
+                self.status.clear();
+                self.zeige(Dialog::Fertig(dateien));
                 self.daten_sichern();
+                if let Err(f) = sichern(&eingabe_datei(&dateiname(&self.e.nummer)), &self.e) {
+                    self.fehler("Hinweis", format!("Die Rechnung ist fertig, lässt sich später aber nicht bearbeiten: {f}"));
+                }
             }
         }
     }
 
-    fn meine_rechnungen(&mut self, ui: &mut egui::Ui) {
-        ui.label(format!("Rechnungen in {}", self.s.ordner));
-        ui.label("Bitte nur Rechnungen bearbeiten, die noch nicht verschickt sind.");
-        ui.add_space(8.0);
-        if self.liste.is_empty() {
-            ui.label("Hier liegt noch keine Rechnung.");
-        }
-        let mut oeffnen = None;
-        let mut laden: Option<(Eingabe, bool)> = None;
-        egui::Grid::new("liste").num_columns(7).striped(true).spacing([14.0, 8.0]).show(ui, |ui| {
-            for x in &self.liste {
-                let name = x.pdf.file_stem().unwrap_or_default().to_string_lossy();
-                match &x.eingabe {
-                    Some(e) => {
-                        ui.strong(&e.nummer);
-                        ui.label(&e.datum);
-                        ui.add_sized([250.0, 20.0], egui::Label::new(&e.gericht.name).truncate());
-                    }
-                    None => {
-                        ui.strong(name.as_ref());
-                        ui.label("");
-                        ui.label("nicht mit diesem Programm erstellt");
+    fn menueband(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_top(|ui| {
+            bandgruppe(ui, "Seiten", |ui| {
+                for (seite, zeichen, titel) in [
+                    (Seite::Rechnung, symbol::SCHREIBEN, "Rechnung\nschreiben"),
+                    (Seite::Liste, symbol::LISTE, "Meine\nRechnungen"),
+                    (Seite::Empfaenger, symbol::ADRESSEN, "Empfänger"),
+                    (Seite::Daten, symbol::PERSON, "Meine\nDaten"),
+                ] {
+                    if bandknopf(ui, zeichen, titel, self.seite == seite, true) && self.seite != seite {
+                        self.gehe_zu(seite);
                     }
                 }
-                ui.label(&x.betrag);
-                if ui.button("Ansehen").clicked() {
-                    oeffnen = Some(x.pdf.clone());
+            });
+            ui.separator();
+            bandgruppe(ui, "Rechnung", |ui| {
+                if bandknopf(ui, symbol::NEU, "Neue\nRechnung", false, true) {
+                    self.wechseln(Danach::Neu(Gericht::default()));
                 }
-                if let Some(e) = &x.eingabe {
-                    if ui.button("Bearbeiten").clicked() {
-                        laden = Some((e.clone(), true));
-                    }
-                    if ui.button("Als Vorlage").clicked() {
-                        laden = Some((e.clone(), false));
+                if bandknopf(ui, symbol::ANSEHEN, "Rechnung\nansehen", false, self.vorhanden.is_some())
+                    && let Some(p) = self.vorhanden.clone()
+                {
+                    self.oeffnen(&p);
+                }
+                if bandknopf(ui, symbol::ORDNER, "Ordner\nöffnen", false, true) {
+                    self.ordner_oeffnen();
+                }
+            });
+            ui.separator();
+            bandgruppe(ui, "Anzeige und Hilfe", |ui| {
+                let zoom = ui.ctx().zoom_factor();
+                for (zeichen, titel, neu) in [(symbol::GROESSER, "Schrift\ngrößer", zoom + 0.1), (symbol::KLEINER, "Schrift\nkleiner", zoom - 0.1)] {
+                    if bandknopf(ui, zeichen, titel, false, (0.75..2.05).contains(&neu)) {
+                        ui.ctx().set_zoom_factor(neu);
                     }
                 }
-                ui.end_row();
-            }
+                if bandknopf(ui, symbol::HILFE, "Hilfe", false, true) {
+                    self.zeige(Dialog::Hilfe);
+                }
+            });
         });
-        if let Some(p) = oeffnen {
-            self.oeffnen(&p);
-        }
-        if let Some((mut e, bearbeiten)) = laden {
-            self.meldung = None;
-            if !bearbeiten {
-                self.meldung = Some(Ok(format!("Aus Rechnung {} übernommen. Bitte Termine und Auslagen anpassen.", e.nummer)));
-                e.nummer = naechste_nummer(&self.s.letzte_nummer);
-                e.datum = heute();
-            }
-            self.e = e;
-            self.bearbeiten = bearbeiten;
-            self.dateien.clear();
-            self.seite = Seite::Rechnung;
-        }
     }
 
-    fn meine_daten(&mut self, ui: &mut egui::Ui) {
-        ui.label("Diese Angaben stehen auf jeder Rechnung. Sie werden nur auf diesem Computer gespeichert.");
-        ui.add_space(8.0);
-        let s = &mut self.s;
-        egui::Grid::new("daten").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-            zeile(ui, "Name", &mut s.name, "", 380.0);
-            zeile(ui, "Zusatz (freiwillig)", &mut s.zusatz, "z. B. Sachverständiger für …", 380.0);
-            zeile(ui, "Straße und Hausnummer", &mut s.strasse, "", 380.0);
-            zeile(ui, "PLZ", &mut s.plz, "", 90.0);
-            zeile(ui, "Ort", &mut s.ort, "", 380.0);
-            zeile(ui, "Telefon", &mut s.telefon, "", 380.0);
-            zeile(ui, "E-Mail", &mut s.email, "", 380.0);
-            zeile(ui, "Steuernummer", &mut s.steuernummer, "oder USt-IdNr.", 220.0);
-            zeile(ui, "USt-IdNr.", &mut s.ust_id, "DE…", 220.0);
-            zeile(ui, "IBAN", &mut s.iban, "DE…", 300.0);
-            zeile(ui, "Üblicher Stundensatz (€)", &mut s.stundensatz, "z. B. 120,00", 110.0);
-            zeile(ui, "Zahlungsziel (Tage)", &mut s.zahlungsziel, "30", 90.0);
-            zeile(ui, "Rechnungen speichern in", &mut s.ordner, "", 480.0);
-        });
-        ui.add_space(8.0);
-        let mut jveg = !s.ohne_jveg;
-        ui.checkbox(&mut jveg, "Ich rechne nach JVEG ab (Gerichte, Staatsanwaltschaften und andere Justizbehörden)");
-        s.ohne_jveg = !jveg;
-        self.e.jveg = jveg;
-        ui.add_space(12.0);
-        if ui.button(RichText::new("Speichern").strong()).clicked() {
-            self.e.stundensatz = self.s.stundensatz.clone();
-            self.meldung = Some(Ok("Meine Daten sind gespeichert.".into()));
-            self.daten_sichern();
-        }
-    }
-
-    fn rechnung(&mut self, ui: &mut egui::Ui) {
+    fn seite_rechnung(&mut self, ui: &mut egui::Ui) {
+        let mut empfaenger_dialog = None;
         let e = &mut self.e;
         ui.columns(2, |sp| {
-            let ui = &mut sp[0];
-            ui.heading("Empfänger");
-            if !self.s.gerichte.is_empty() {
-                egui::ComboBox::from_id_salt("gericht").selected_text("Gespeicherten Empfänger wählen …").width(300.0).show_ui(ui, |ui| {
-                    for g in &self.s.gerichte {
-                        if ui.selectable_label(*g == e.gericht, &g.name).clicked() {
-                            e.gericht = g.clone();
+            karte(&mut sp[0], "1. Empfänger", |ui| {
+                if self.s.gerichte.is_empty() && e.gericht.name.is_empty() {
+                    ui.label("Es ist noch kein Empfänger gespeichert.");
+                } else {
+                    let text = if e.gericht.name.is_empty() { "Bitte auswählen …" } else { &e.gericht.name }.to_string();
+                    egui::ComboBox::from_id_salt("empfaenger").selected_text(text).width(ui.available_width() - 10.0).show_ui(ui, |ui| {
+                        for g in &self.s.gerichte {
+                            if ui.selectable_label(*g == e.gericht, format!("{} ({})", g.name, g.ort)).clicked() {
+                                e.gericht = g.clone();
+                            }
                         }
+                    });
+                    if !e.gericht.name.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(&e.gericht.strasse);
+                        ui.label(format!("{} {}", e.gericht.plz, e.gericht.ort));
+                        if !e.gericht.leitweg_id.is_empty() {
+                            hinweis(ui, format!("Leitweg-ID {}", e.gericht.leitweg_id));
+                        }
+                    }
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if knopf(ui, "Neuer Empfänger …").clicked() {
+                        empfaenger_dialog = Some((None, Gericht::default()));
+                    }
+                    if !e.gericht.name.is_empty() && knopf(ui, "Ändern …").clicked() {
+                        empfaenger_dialog = Some((self.s.gerichte.iter().position(|g| *g == e.gericht), e.gericht.clone()));
+                    }
+                });
+            });
+            karte(&mut sp[1], "2. Angaben zur Rechnung", |ui| {
+                egui::Grid::new("rechnung_felder").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                    if self.vorhanden.is_some() {
+                        ui.label("Rechnungsnummer");
+                        ui.label(fett(&e.nummer, 17.0));
+                        ui.end_row();
+                    } else {
+                        zeile(ui, "Rechnungsnummer", &mut e.nummer, "z. B. 2027-001", 190.0, None);
+                    }
+                    let l = ui.label("Datum");
+                    datum_feld(ui, &mut e.datum, l.id);
+                    ui.end_row();
+                    if e.jveg {
+                        zeile(ui, "Aktenzeichen", &mut e.aktenzeichen, "z. B. 12 O 345/26", 190.0, None);
+                    } else {
+                        zeile(ui, "Auftrag (freiwillig)", &mut e.aktenzeichen, "z. B. Bestellnummer", 190.0, None);
+                    }
+                    let f = falsch(&e.stundensatz, zahl);
+                    zeile(ui, "Stundensatz in €", &mut e.stundensatz, "120,00", 118.0, f);
+                });
+            });
+        });
+
+        karte(ui, "3. Termine", |ui| {
+            hinweis(ui, "Bei der Fahrzeit bitte Hin- und Rückfahrt zusammenzählen.");
+            ui.add_space(6.0);
+            let textbreite = (ui.available_width() - 680.0).max(145.0);
+            let mut weg = None;
+            if !e.termine.is_empty() {
+                egui::Grid::new("termine").num_columns(5).spacing([16.0, 8.0]).show(ui, |ui| {
+                    let k = ["Datum", "Bezeichnung", "Fahrzeit", "Arbeitszeit"].map(|k| ui.label(fett(k, 16.0)).id);
+                    ui.end_row();
+                    for (i, t) in e.termine.iter_mut().enumerate() {
+                        datum_feld(ui, &mut t.datum, k[0]);
+                        feld(ui, &mut t.text, "", textbreite, None).labelled_by(k[1]);
+                        zeit_feld(ui, &mut t.reise, k[2]);
+                        zeit_feld(ui, &mut t.arbeit, k[3]);
+                        if knopf(ui, "Entfernen").clicked() {
+                            weg = Some(i);
+                        }
+                        ui.end_row();
                     }
                 });
             }
-            egui::Grid::new("gericht_felder").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                zeile(ui, "Name", &mut e.gericht.name, if e.jveg { "z. B. Landgericht …" } else { "Firma oder Behörde" }, 270.0);
-                zeile(ui, "Straße", &mut e.gericht.strasse, "", 270.0);
-                zeile(ui, "PLZ", &mut e.gericht.plz, "", 80.0);
-                zeile(ui, "Ort", &mut e.gericht.ort, "", 270.0);
-                zeile(ui, "Leitweg-ID", &mut e.gericht.leitweg_id, "nur bei Behörden", 270.0);
-            });
-            let ui = &mut sp[1];
-            ui.heading("Rechnung");
-            egui::Grid::new("rechnung_felder").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                if self.bearbeiten {
-                    ui.label("Rechnungsnummer");
-                    ui.strong(&e.nummer);
-                    ui.end_row();
-                } else {
-                    zeile(ui, "Rechnungsnummer", &mut e.nummer, "z. B. 2027-001", 170.0);
-                }
-                zeile(ui, "Datum", &mut e.datum, "TT.MM.JJJJ", 110.0);
-                if e.jveg {
-                    zeile(ui, "Aktenzeichen", &mut e.aktenzeichen, "z. B. 12 O 345/26", 170.0);
-                } else {
-                    zeile(ui, "Auftrag (freiwillig)", &mut e.aktenzeichen, "z. B. Bestellnummer", 170.0);
-                }
-                zeile(ui, "Stundensatz (€)", &mut e.stundensatz, "120,00", 110.0);
-            });
-        });
-
-        ui.add_space(10.0);
-        ui.separator();
-        ui.heading("Termine");
-        ui.label("Zeiten als Stunden:Minuten, zum Beispiel 0:55. Hin- und Rückfahrt zusammenzählen.");
-        ui.add_space(4.0);
-        let mut weg = None;
-        egui::Grid::new("termine").num_columns(5).spacing([10.0, 6.0]).show(ui, |ui| {
-            for k in ["Datum", "Bezeichnung", "Fahrzeit", "Arbeitszeit", ""] {
-                ui.strong(k);
+            if let Some(i) = weg {
+                e.termine.remove(i);
             }
-            ui.end_row();
-            for (i, t) in e.termine.iter_mut().enumerate() {
-                feld(ui, &mut t.datum, "TT.MM.JJJJ", 100.0);
-                feld(ui, &mut t.text, "", 330.0);
-                feld(ui, &mut t.reise, "0:00", 70.0);
-                feld(ui, &mut t.arbeit, "0:00", 70.0);
-                if ui.button("Entfernen").clicked() {
-                    weg = Some(i);
-                }
-                ui.end_row();
+            ui.add_space(4.0);
+            if knopf(ui, "+ Weiterer Termin").clicked() {
+                e.termine.push(Termin::neu(e.jveg));
             }
-        });
-        if let Some(i) = weg {
-            e.termine.remove(i);
-        }
-        if ui.button("+ Termin").clicked() {
-            e.termine.push(Termin::neu(e.jveg));
-        }
-        ui.add_space(6.0);
-        if e.jveg {
-            ui.checkbox(&mut e.schluss, "Der letzte Termin ist dabei: Gesamtzeit aufrunden (§ 8 Abs. 2 JVEG)");
-        }
-        if e.rundet() {
-            ui.horizontal(|ui| {
-                ui.label("In früheren Rechnungen zu dieser Sache schon abgerechnete Zeit:");
-                feld(ui, &mut e.bisher, "0:00", 70.0);
-            });
-        } else {
-            ui.label("Es wird minutengenau abgerechnet, ohne Aufrunden.");
-        }
-
-        ui.add_space(10.0);
-        ui.separator();
-        ui.heading("Fahrtkosten und Auslagen");
-        if !e.auslagen.is_empty() {
-            let mut weg = None;
-            egui::Grid::new("auslagen").num_columns(6).spacing([10.0, 6.0]).show(ui, |ui| {
-                for k in ["Bezeichnung", "Menge", "Preis (€)", "Im Preis enthaltene USt", "USt auf Rechnung", ""] {
-                    ui.strong(k);
-                }
-                ui.end_row();
-                for (i, a) in e.auslagen.iter_mut().enumerate() {
-                    feld(ui, &mut a.text, "", 250.0);
+            if e.jveg && !e.termine.is_empty() {
+                ui.add_space(10.0);
+                ui.label(fett("Ist die Sache mit dieser Rechnung abgeschlossen?", 17.0));
+                ui.radio_value(&mut e.schluss, true, "Ja, der letzte Termin ist dabei. Die Gesamtzeit wird aufgerundet (§ 8 Abs. 2 JVEG).");
+                ui.radio_value(&mut e.schluss, false, "Nein, es folgen weitere Termine. Es wird auf die Minute genau abgerechnet.");
+                if e.schluss {
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        feld(ui, &mut a.menge, "", 50.0);
-                        ui.label(if a.km { "km" } else { "" });
+                        let l = ui.label("In dieser Sache schon früher abgerechnet:");
+                        zeit_feld(ui, &mut e.bisher, l.id);
+                        hinweis(ui, "(sonst leer lassen)");
                     });
-                    feld(ui, &mut a.preis, "0,00", 70.0);
-                    ust_wahl(ui, ("enthalten", i), &mut a.enthalten, &[(0, "keine"), (7, "7 % abziehen"), (19, "19 % abziehen")]);
-                    ust_wahl(ui, ("ust", i), &mut a.ust, &[(19, "19 %"), (7, "7 %")]);
-                    if ui.button("Entfernen").clicked() {
-                        weg = Some(i);
-                    }
-                    ui.end_row();
                 }
-            });
+            }
+        });
+
+        karte(ui, "4. Fahrtkosten und Auslagen", |ui| {
+            let textbreite = (ui.available_width() - 735.0).max(100.0);
+            let mut weg = None;
+            if !e.auslagen.is_empty() {
+                egui::Grid::new("auslagen").num_columns(5).spacing([16.0, 8.0]).show(ui, |ui| {
+                    let k = ["Bezeichnung", "Menge", "Preis", "Umsatzsteuer"].map(|k| ui.label(fett(k, 16.0)).id);
+                    ui.end_row();
+                    for (i, a) in e.auslagen.iter_mut().enumerate() {
+                        feld(ui, &mut a.text, "z. B. Porto", textbreite, None).labelled_by(k[0]);
+                        ui.horizontal(|ui| {
+                            let f = falsch(&a.menge, zahl);
+                            feld(ui, &mut a.menge, "", 60.0, f).labelled_by(k[1]);
+                            ui.label(if a.km { "km" } else { "Stück" });
+                        });
+                        ui.horizontal(|ui| {
+                            let f = falsch(&a.preis, zahl);
+                            feld(ui, &mut a.preis, "0,00", 80.0, f).labelled_by(k[2]);
+                            ui.label(if a.km { "€ je km" } else { "€" });
+                        });
+                        egui::ComboBox::from_id_salt(("steuer", i)).selected_text(steuer_text(a.enthalten, a.ust)).width(262.0).show_ui(ui, |ui| {
+                            for (enthalten, ust) in [(0, 19), (7, 19), (19, 19), (0, 7), (7, 7)] {
+                                if ui.selectable_label((a.enthalten, a.ust) == (enthalten, ust), steuer_text(enthalten, ust)).clicked() {
+                                    (a.enthalten, a.ust) = (enthalten, ust);
+                                }
+                            }
+                        });
+                        if knopf(ui, "Entfernen").clicked() {
+                            weg = Some(i);
+                        }
+                        ui.end_row();
+                    }
+                });
+                ui.add_space(4.0);
+            }
             if let Some(i) = weg {
                 e.auslagen.remove(i);
             }
-        }
-        let jveg = e.jveg;
-        ui.horizontal(|ui| {
-            let mut knopf = |titel: &str, text: &str, menge: &str, preis: &str, km, enthalten| {
-                if ui.button(titel).clicked() {
-                    e.auslagen.push(Auslage { text: text.into(), menge: menge.into(), preis: preis.into(), km, enthalten, ust: 19 });
-                }
-            };
-            let (km, satz) = if jveg { ("Fahrtkosten PKW (§ 5 JVEG)", "0,42") } else { ("Fahrtkosten PKW", "") };
-            knopf("+ Kilometergeld", km, "", satz, true, 0);
-            knopf("+ Fahrkarte / Taxi (7 % enthalten)", "Fahrkarte", "1", "", false, 7);
-            knopf("+ Sonstiges", "", "1", "", false, 0);
-        });
-        ui.add_space(10.0);
-    }
-
-    fn fuss(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
-        if self.seite == Seite::Rechnung {
-            match berechne(&self.e) {
-                Ok(r) => {
-                    if let Some(z) = r.zeit {
-                        ui.label(format!("Zeit: {} Std. erfasst, {} Std. werden abgerechnet", zeit_text(z.erfasst), zeit_text(z.abgerechnet)));
-                    }
-                    let steuern: Vec<String> = r.steuern.iter().map(|t| format!("{} % USt {}", t.satz, euro(t.betrag))).collect();
-                    ui.label(RichText::new(format!("Netto {}  +  {}  =  {}", euro(r.netto), steuern.join("  +  "), euro(r.brutto))).size(19.0).strong());
-                }
-                Err(f) => {
-                    ui.label(f);
-                }
-            }
-            ui.add_space(4.0);
-            let mut oeffnen = None;
+            let (km, satz) = if e.jveg { ("Fahrtkosten PKW (§ 5 JVEG)", "0,42") } else { ("Fahrtkosten PKW", "") };
             ui.horizontal(|ui| {
-                let titel = if self.bearbeiten { "Änderungen speichern" } else { "E-Rechnung erstellen" };
-                if ui.button(RichText::new(titel).size(18.0).strong()).clicked() {
-                    self.erstellen();
-                }
-                if let Some(d) = self.dateien.first()
-                    && ui.button("Rechnung ansehen").clicked()
-                {
-                    oeffnen = Some(d.clone());
-                }
-                if ui.button("Neue Rechnung").clicked() {
-                    self.e = leere_eingabe(&self.s);
-                    self.meldung = None;
-                    self.dateien.clear();
-                    self.bearbeiten = false;
-                }
-                if ui.button("Ordner öffnen").clicked() {
-                    let ordner = PathBuf::from(self.s.ordner.trim());
-                    let _ = std::fs::create_dir_all(&ordner);
-                    oeffnen = Some(ordner);
+                for (titel, text, menge, preis, km, enthalten) in [
+                    ("+ Kilometergeld", km, "", satz, true, 0),
+                    ("+ Fahrkarte oder Taxi", "Fahrkarte", "1", "", false, 7),
+                    ("+ Sonstiges", "", "1", "", false, 0),
+                ] {
+                    if knopf(ui, titel).clicked() {
+                        e.auslagen.push(Auslage { text: text.into(), menge: menge.into(), preis: preis.into(), km, enthalten, ust: 19 });
+                    }
                 }
             });
-            if !self.dateien.is_empty() && !matches!(self.meldung, Some(Err(_))) {
-                ui.colored_label(GRUEN, "Rechnung gespeichert (zum Öffnen anklicken):");
-                for d in &self.dateien {
-                    if ui.link(d.display().to_string()).clicked() {
-                        oeffnen = Some(d.clone());
+            if e.auslagen.iter().any(|a| a.enthalten > 0) {
+                ui.add_space(4.0);
+                hinweis(ui, "Bei Fahrkarten den bezahlten Preis eintragen. Die enthaltene Umsatzsteuer zieht das Programm selbst ab.");
+            }
+        });
+        if let Some((platz, g)) = empfaenger_dialog {
+            self.zeige(Dialog::Empfaenger(platz, g, vec![]));
+        }
+    }
+
+    fn seite_liste(&mut self, ui: &mut egui::Ui) {
+        let mut oeffnen = None;
+        let mut ziel = None;
+        karte(ui, "Meine Rechnungen", |ui| {
+            if self.liste.is_empty() {
+                ui.label("Hier erscheinen alle Rechnungen, sobald die erste erstellt ist.");
+                return;
+            }
+            egui::Grid::new("liste").num_columns(7).striped(true).spacing([18.0, 10.0]).show(ui, |ui| {
+                for k in ["Nummer", "Datum", "Empfänger", "Betrag"] {
+                    ui.label(fett(k, 16.0));
+                }
+                ui.end_row();
+                for x in &self.liste {
+                    match &x.eingabe {
+                        Some(e) => {
+                            ui.label(&e.nummer);
+                            ui.label(&e.datum);
+                            ui.scope(|ui| {
+                                ui.set_width(330.0);
+                                ui.add(egui::Label::new(&e.gericht.name).truncate());
+                            });
+                        }
+                        None => {
+                            ui.label(x.pdf.file_stem().unwrap_or_default().to_string_lossy());
+                            ui.label("");
+                            hinweis(ui, "nicht mit diesem Programm erstellt");
+                        }
                     }
+                    ui.label(&x.betrag);
+                    if knopf(ui, "Ansehen").clicked() {
+                        oeffnen = Some(x.pdf.clone());
+                    }
+                    if let Some(e) = &x.eingabe {
+                        if knopf(ui, "Ändern").on_hover_text("Fehler in einer noch nicht verschickten Rechnung korrigieren").clicked() {
+                            ziel = Some(Danach::Bearbeiten(Box::new(e.clone()), x.pdf.clone()));
+                        }
+                        if knopf(ui, "Als Vorlage").on_hover_text("Neue Rechnung mit denselben Angaben beginnen").clicked() {
+                            ziel = Some(Danach::Vorlage(Box::new(e.clone())));
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+        hinweis(ui, format!("Gespeichert in {}", self.s.ordner));
+        if let Some(p) = oeffnen {
+            self.oeffnen(&p);
+        }
+        if let Some(z) = ziel {
+            self.wechseln(z);
+        }
+    }
+
+    fn seite_empfaenger(&mut self, ui: &mut egui::Ui) {
+        let mut dialog = None;
+        let mut ziel = None;
+        karte(ui, "Gespeicherte Empfänger", |ui| {
+            if self.s.gerichte.is_empty() {
+                ui.label("Es ist noch kein Empfänger gespeichert. Hier stehen später alle Gerichte, Behörden und Firmen, an die Rechnungen gehen.");
+            }
+            egui::Grid::new("empfaenger").num_columns(5).striped(true).spacing([18.0, 12.0]).show(ui, |ui| {
+                for (i, g) in self.s.gerichte.iter().enumerate() {
+                    ui.vertical(|ui| {
+                        // Sonst bricht die Tabelle den Text auf Spaltenbreite um.
+                        ui.set_width(430.0);
+                        ui.label(fett(&g.name, 17.0));
+                        ui.label(anschrift(g));
+                        if !g.leitweg_id.is_empty() {
+                            hinweis(ui, format!("Leitweg-ID {}", g.leitweg_id));
+                        }
+                    });
+                    if knopf(ui, "Rechnung schreiben").clicked() {
+                        ziel = Some(Danach::Neu(g.clone()));
+                    }
+                    if knopf(ui, "Ändern …").clicked() {
+                        dialog = Some(Dialog::Empfaenger(Some(i), g.clone(), vec![]));
+                    }
+                    if knopf(ui, "Löschen …").clicked() {
+                        dialog = Some(Dialog::Loeschen(i));
+                    }
+                    ui.end_row();
+                }
+            });
+            ui.add_space(8.0);
+            if hauptknopf(ui, "Neuer Empfänger …").clicked() {
+                dialog = Some(Dialog::Empfaenger(None, Gericht::default(), vec![]));
+            }
+        });
+        if let Some(d) = dialog {
+            self.zeige(d);
+        }
+        if let Some(z) = ziel {
+            self.wechseln(z);
+        }
+    }
+
+    fn seite_daten(&mut self, ui: &mut egui::Ui) {
+        if self.s.letzte_nummer.is_empty() {
+            karte(ui, "Willkommen!", |ui| {
+                ui.label("Bitte einmal die eigenen Angaben eintragen. Sie stehen danach automatisch auf jeder Rechnung und bleiben auf diesem Computer.");
+            });
+        }
+        let s = &mut self.s;
+        let gitter = |id: &str| egui::Grid::new(id.to_string()).num_columns(2).min_col_width(210.0).spacing([14.0, 8.0]);
+        karte(ui, "Name und Anschrift", |ui| {
+            gitter("anschrift").show(ui, |ui| {
+                zeile(ui, "Name", &mut s.name, "", 420.0, None);
+                zeile(ui, "Zusatz (freiwillig)", &mut s.zusatz, "z. B. Sachverständiger für …", 420.0, None);
+                zeile(ui, "Straße und Hausnummer", &mut s.strasse, "", 420.0, None);
+                zeile(ui, "Postleitzahl", &mut s.plz, "", 100.0, None);
+                zeile(ui, "Ort", &mut s.ort, "", 420.0, None);
+                zeile(ui, "Telefon", &mut s.telefon, "", 420.0, None);
+                zeile(ui, "E-Mail", &mut s.email, "", 420.0, None);
+            });
+        });
+        karte(ui, "Steuer und Bank", |ui| {
+            hinweis(ui, "Steuernummer oder USt-IdNr.: Eine der beiden genügt.");
+            ui.add_space(4.0);
+            gitter("steuer").show(ui, |ui| {
+                zeile(ui, "Steuernummer", &mut s.steuernummer, "", 260.0, None);
+                zeile(ui, "USt-IdNr.", &mut s.ust_id, "DE…", 260.0, None);
+                let f = falsch(&s.iban, |i| if iban_ok(i) { Ok(()) } else { Err("Die IBAN ist noch nicht vollständig oder enthält einen Tippfehler.".into()) });
+                zeile(ui, "IBAN", &mut s.iban, "DE…", 320.0, f);
+            });
+        });
+        karte(ui, "Abrechnung", |ui| {
+            gitter("abrechnung").show(ui, |ui| {
+                let f = falsch(&s.stundensatz, zahl);
+                zeile(ui, "Üblicher Stundensatz in €", &mut s.stundensatz, "120,00", 118.0, f);
+                let f = falsch(&s.zahlungsziel, |z| z.trim().parse::<u16>().map_err(|_| "Bitte ganze Tage eingeben".into()));
+                zeile(ui, "Zahlbar innerhalb von Tagen", &mut s.zahlungsziel, "30", 80.0, f);
+                zeile(ui, "Rechnungen speichern in", &mut s.ordner, "", 560.0, None);
+            });
+            ui.add_space(6.0);
+            let mut jveg = !s.ohne_jveg;
+            ui.checkbox(&mut jveg, "Ich rechne nach JVEG ab (Gerichte, Staatsanwaltschaften und andere Justizbehörden)");
+            s.ohne_jveg = !jveg;
+        });
+    }
+
+    fn fuss_rechnung(&mut self, ui: &mut egui::Ui) {
+        let rechnung = berechne(&self.e);
+        ui.horizontal(|ui| {
+            let titel = if self.vorhanden.is_some() { "Änderungen speichern" } else { "Rechnung erstellen" };
+            // Rechts die Schaltfläche, links der Betrag: Zuerst rechts belegen, damit nichts überlappt.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(egui::Button::new(fett(titel, 21.0).color(Color32::WHITE)).fill(BLAU).min_size(vec2(240.0, 56.0))).clicked() {
+                    self.erstellen();
+                }
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| match rechnung {
+                    Ok(r) => {
+                        ui.label(fett(format!("Rechnungsbetrag: {}", euro(r.brutto)), 24.0));
+                        let steuern: Vec<String> = r.steuern.iter().map(|t| format!("{} % USt {}", t.satz, euro(t.betrag))).collect();
+                        let mut text = format!("Netto {} + {}", euro(r.netto), steuern.join(" + "));
+                        if let Some(z) = r.zeit {
+                            text += &format!("     Zeit: {} Std. eingetragen, {} Std. abgerechnet", zeit_text(z.erfasst), zeit_text(z.abgerechnet));
+                        }
+                        hinweis(ui, text);
+                    }
+                    Err(f) => {
+                        ui.label(fett("Noch nicht vollständig", 20.0));
+                        hinweis(ui, f);
+                    }
+                });
+            });
+        });
+        if !self.status.is_empty() {
+            ui.label(RichText::new(&self.status).color(GRUEN));
+        }
+    }
+
+    /// Zeigt den Dialog. Liefert `false`, wenn er geschlossen werden soll.
+    fn dialog_inhalt(&mut self, ui: &mut egui::Ui, d: &mut Dialog, neu: bool) -> bool {
+        let mut offen = true;
+        let kopf = |ui: &mut egui::Ui, zeichen: &str, farbe: Color32, titel: &str| {
+            ui.horizontal(|ui| {
+                ui.label(symbol_text(zeichen, 34.0, farbe));
+                ui.label(fett(titel, 23.0));
+            });
+            ui.add_space(8.0);
+        };
+        // Die wichtigste Schaltfläche hat den Fokus, die Eingabetaste löst sie aus.
+        let haupt = |ui: &mut egui::Ui, text: &str| {
+            let r = hauptknopf(ui, text);
+            if neu {
+                r.request_focus();
+            }
+            r.clicked()
+        };
+        match d {
+            Dialog::Hinweis(titel, texte) => {
+                kopf(ui, symbol::ACHTUNG, ROT, titel);
+                for t in texte.iter() {
+                    ui.label(if texte.len() > 1 { format!("•  {t}") } else { t.clone() });
+                }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if haupt(ui, "OK") {
+                        offen = false;
+                    }
+                    if texte.iter().any(|t| t.starts_with("Meine Daten")) && self.seite != Seite::Daten && knopf(ui, "Zu „Meine Daten“").clicked() {
+                        self.gehe_zu(Seite::Daten);
+                        offen = false;
+                    }
+                });
+            }
+            Dialog::Fertig(dateien) => {
+                kopf(ui, symbol::FERTIG, GRUEN, &format!("Rechnung {} ist fertig", self.e.nummer.trim()));
+                let mut oeffnen = None;
+                for p in dateien.iter() {
+                    let xml = p.extension().is_some_and(|x| x == "xml");
+                    if ui.link(RichText::new(p.file_name().unwrap_or_default().to_string_lossy()).size(18.0).color(BLAU).underline()).clicked() {
+                        oeffnen = Some(p.clone());
+                    }
+                    ui.label(if xml {
+                        "Nur verschicken, wenn die Behörde eine reine XRechnung verlangt."
+                    } else {
+                        "Diese Datei verschicken. Sie ist zum Lesen da und enthält zugleich die E-Rechnung (ZUGFeRD)."
+                    });
+                    ui.add_space(6.0);
+                }
+                hinweis(ui, format!("Gespeichert in {}", self.s.ordner));
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if haupt(ui, "Rechnung ansehen") {
+                        oeffnen = dateien.first().cloned();
+                    }
+                    if knopf(ui, "Ordner öffnen").clicked() {
+                        self.ordner_oeffnen();
+                    }
+                    if knopf(ui, "Neue Rechnung").clicked() {
+                        self.ausfuehren(Danach::Neu(Gericht::default()));
+                        offen = false;
+                    }
+                    if knopf(ui, "Schließen").clicked() {
+                        offen = false;
+                    }
+                });
+                if let Some(p) = oeffnen {
+                    self.oeffnen(&p);
                 }
             }
-            if let Some(p) = oeffnen {
-                self.oeffnen(&p);
+            Dialog::Ersetzen => {
+                kopf(ui, symbol::ACHTUNG, ROT, &format!("Rechnung {} ersetzen?", self.e.nummer.trim()));
+                ui.label("Die bisherige Fassung wird überschrieben. Das ist nur in Ordnung, solange die Rechnung noch nicht verschickt ist.");
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if haupt(ui, "Ersetzen") {
+                        offen = false;
+                        self.schreibe_rechnung();
+                    }
+                    if knopf(ui, "Abbrechen").clicked() {
+                        offen = false;
+                    }
+                });
+            }
+            Dialog::Verwerfen(ziel) => {
+                kopf(ui, symbol::ACHTUNG, ROT, "Die Rechnung ist noch nicht gespeichert");
+                ui.label("Sollen die Eingaben verworfen werden?");
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if haupt(ui, "Weiter an der Rechnung schreiben") {
+                        offen = false;
+                        self.gehe_zu(Seite::Rechnung);
+                    }
+                    if knopf(ui, "Verwerfen").clicked() {
+                        offen = false;
+                        self.ausfuehren(ziel.clone());
+                    }
+                });
+            }
+            Dialog::Loeschen(i) => {
+                let name = self.s.gerichte.get(*i).map(|g| g.name.clone()).unwrap_or_default();
+                kopf(ui, symbol::ACHTUNG, ROT, "Empfänger löschen?");
+                ui.label(format!("„{name}“ wird aus der Liste entfernt. Schon erstellte Rechnungen bleiben erhalten."));
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if haupt(ui, "Behalten") {
+                        offen = false;
+                    }
+                    if knopf(ui, "Löschen").clicked() {
+                        offen = false;
+                        self.s.gerichte.remove(*i);
+                        self.daten_sichern();
+                    }
+                });
+            }
+            Dialog::Empfaenger(platz, g, fehler) => {
+                kopf(ui, symbol::ADRESSEN, BLAU, if platz.is_some() { "Empfänger ändern" } else { "Neuer Empfänger" });
+                egui::Grid::new("empfaenger_felder").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+                    let l = ui.label("Name");
+                    let r = feld(ui, &mut g.name, "z. B. Landgericht … oder Firma", 400.0, None).labelled_by(l.id);
+                    if neu {
+                        r.request_focus();
+                    }
+                    ui.end_row();
+                    zeile(ui, "Straße und Hausnummer", &mut g.strasse, "", 400.0, None);
+                    zeile(ui, "Postleitzahl", &mut g.plz, "", 100.0, None);
+                    zeile(ui, "Ort", &mut g.ort, "", 400.0, None);
+                    let f = falsch(&g.leitweg_id, |l| if leitweg_ok(l) { Ok(()) } else { Err("Noch nicht vollständig oder ein Tippfehler".into()) });
+                    zeile(ui, "Leitweg-ID (freiwillig)", &mut g.leitweg_id, "", 400.0, f);
+                });
+                hinweis(ui, "Die Leitweg-ID haben nur Behörden und Gerichte. Sie teilen sie auf Nachfrage mit.");
+                for f in fehler.iter() {
+                    ui.label(RichText::new(f).color(ROT));
+                }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if hauptknopf(ui, "Speichern").clicked() {
+                        fehler.clear();
+                        for (wert, name) in [(&g.name, "Der Name"), (&g.strasse, "Die Straße"), (&g.plz, "Die Postleitzahl"), (&g.ort, "Der Ort")] {
+                            if wert.trim().is_empty() {
+                                fehler.push(format!("{name} fehlt noch."));
+                            }
+                        }
+                        if ist_belegt(&g.leitweg_id) && !leitweg_ok(&g.leitweg_id) {
+                            fehler.push("Die Leitweg-ID enthält einen Tippfehler.".into());
+                        }
+                        if fehler.is_empty() {
+                            self.empfaenger_sichern(*platz, g.clone());
+                            offen = false;
+                        }
+                    }
+                    if knopf(ui, "Abbrechen").clicked() {
+                        offen = false;
+                    }
+                });
+            }
+            Dialog::Hilfe => {
+                kopf(ui, symbol::HILFE, BLAU, "So geht’s");
+                for t in [
+                    "1.  Unter „Meine Daten“ einmal die eigenen Angaben eintragen.",
+                    "2.  Auf „Rechnung schreiben“ den Empfänger auswählen oder neu anlegen.",
+                    "3.  Termine mit Fahrzeit und Arbeitszeit eintragen, dann die Fahrtkosten.",
+                    "4.  Unten rechts auf „Rechnung erstellen“ klicken.",
+                    "5.  Die fertige PDF-Datei verschicken. Mehr ist nicht nötig, die E-Rechnung steckt darin.",
+                ] {
+                    ui.label(t);
+                    ui.add_space(3.0);
+                }
+                ui.add_space(8.0);
+                ui.label("Für die nächste Rechnung an denselben Empfänger: „Meine Rechnungen“ öffnen und „Als Vorlage“ wählen.");
+                ui.add_space(8.0);
+                hinweis(ui, format!("Tasten: F1 Hilfe, Strg+N neue Rechnung, Strg+S Rechnung speichern, Strg+Plus und Strg+Minus Schriftgröße.\n{NAME} {}", env!("CARGO_PKG_VERSION")));
+                ui.add_space(14.0);
+                ui.horizontal(|ui| offen = !haupt(ui, "Schließen"));
             }
         }
-        match &self.meldung {
-            Some(Ok(t)) => _ = ui.colored_label(GRUEN, t),
-            Some(Err(t)) => _ = ui.colored_label(ROT, t),
-            None => {}
-        }
-        ui.add_space(6.0);
+        offen
     }
+
+    /// Speichert den Empfänger und setzt ihn in die Rechnung ein, die gerade geschrieben wird.
+    fn empfaenger_sichern(&mut self, platz: Option<usize>, g: Gericht) {
+        let alt = platz.map(|i| self.s.gerichte.remove(i));
+        if self.seite == Seite::Rechnung || alt.is_some_and(|a| a == self.e.gericht) {
+            self.e.gericht = g.clone();
+        }
+        self.s.gerichte.retain(|x| *x != g);
+        self.s.gerichte.push(g);
+        self.s.gerichte.sort_by_key(|g| g.name.to_lowercase());
+        self.daten_sichern();
+    }
+
+    fn dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.dialog.take() else { return };
+        let neu = std::mem::take(&mut self.dialog_neu);
+        let rahmen = egui::Frame::popup(&ctx.global_style()).inner_margin(24).corner_radius(10);
+        let r = egui::Modal::new(egui::Id::unique(("dialog", std::mem::discriminant(&d)))).frame(rahmen).show(ctx, |ui| {
+            ui.set_width(660.0);
+            self.dialog_inhalt(ui, &mut d, neu)
+        });
+        // Nur Esc schließt, ein Klick daneben nicht: Sonst gingen Eingaben aus Versehen verloren.
+        let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if r.inner && !esc && self.dialog.is_none() {
+            self.dialog = Some(d);
+        }
+    }
+
+    fn tasten(&mut self, ctx: &egui::Context) {
+        use egui::{Key, Modifiers};
+        let gedrueckt = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
+        if gedrueckt(Modifiers::NONE, Key::F1) {
+            self.zeige(Dialog::Hilfe);
+        } else if gedrueckt(Modifiers::COMMAND, Key::N) {
+            self.wechseln(Danach::Neu(Gericht::default()));
+        } else if self.seite == Seite::Rechnung && gedrueckt(Modifiers::COMMAND, Key::S) {
+            self.erstellen();
+        }
+    }
+}
+
+fn ist_belegt(s: &str) -> bool {
+    !s.trim().is_empty()
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
-        egui::Panel::top("reiter").show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                for (seite, titel) in [(Seite::Rechnung, "Rechnung schreiben"), (Seite::Liste, "Meine Rechnungen"), (Seite::Daten, "Meine Daten")] {
-                    if ui.selectable_label(self.seite == seite, RichText::new(titel).size(18.0)).clicked() && self.seite != seite {
-                        self.seite = seite;
-                        if seite == Seite::Liste {
-                            self.liste = liste_laden(Path::new(self.s.ordner.trim()));
-                        }
-                        self.meldung = None;
+        let ctx = ui.ctx().clone();
+        self.s.zoom = ctx.zoom_factor();
+        if self.dialog.is_none() {
+            self.tasten(&ctx);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && !self.schliessen && self.e != self.stand {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.zeige(Dialog::Verwerfen(Danach::Schliessen));
+        }
+
+        let leiste = |farbe| egui::Frame::new().fill(farbe).inner_margin(egui::Margin::symmetric(16, 8));
+        egui::Panel::top("menueband").frame(leiste(Color32::WHITE)).show(ui, |ui| {
+            egui::ScrollArea::horizontal().show(ui, |ui| self.menueband(ui));
+        });
+        match self.seite {
+            Seite::Rechnung => _ = egui::Panel::bottom("fuss").frame(leiste(Color32::WHITE)).show(ui, |ui| self.fuss_rechnung(ui)),
+            Seite::Daten => _ = egui::Panel::bottom("fuss").frame(leiste(Color32::WHITE)).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if hauptknopf(ui, "Speichern").clicked() {
+                        self.daten_uebernehmen();
+                        self.status = "Gespeichert.".into();
                         self.daten_sichern();
-                        if self.e.stundensatz.is_empty() {
-                            self.e.stundensatz = self.s.stundensatz.clone();
-                        }
                     }
-                }
-            });
-            ui.add_space(4.0);
-        });
-        egui::Panel::bottom("fuss").show(ui, |ui| self.fuss(ui));
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    if knopf(ui, "Weiter zur Rechnung").clicked() {
+                        self.gehe_zu(Seite::Rechnung);
+                    }
+                    ui.label(RichText::new(&self.status).color(GRUEN));
+                });
+            }),
+            _ => {}
+        }
+        egui::CentralPanel::default().frame(leiste(HINTERGRUND).inner_margin(16)).show(ui, |ui| {
+            egui::ScrollArea::both().id_salt(self.seite as u8).auto_shrink(false).show(ui, |ui| {
+                ui.set_width(ui.available_width().clamp(860.0, 1200.0));
                 match self.seite {
-                    Seite::Rechnung => self.rechnung(ui),
-                    Seite::Liste => self.meine_rechnungen(ui),
-                    Seite::Daten => self.meine_daten(ui),
+                    Seite::Rechnung => self.seite_rechnung(ui),
+                    Seite::Liste => self.seite_liste(ui),
+                    Seite::Empfaenger => self.seite_empfaenger(ui),
+                    Seite::Daten => self.seite_daten(ui),
                 }
             });
         });
+        self.dialog(&ctx);
+        if self.schliessen {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 
     fn on_exit(&mut self) {
@@ -475,26 +1054,73 @@ impl eframe::App for App {
     }
 }
 
+/// Unter Windows die Systemschrift Segoe UI, sonst die mitgelieferte.
+fn schriften() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    let system = std::env::var_os("WINDIR").map(|w| Path::new(&w).join("Fonts")).unwrap_or_default();
+    for (name, windows, eigene) in [("normal", "segoeui.ttf", pdf::NORMAL), ("fett", "seguisb.ttf", pdf::FETT)] {
+        let daten = std::fs::read(system.join(windows)).map(egui::FontData::from_owned).unwrap_or(egui::FontData::from_static(eigene));
+        fonts.font_data.insert(name.into(), Arc::new(daten));
+    }
+    fonts.font_data.insert("symbole".into(), Arc::new(egui::FontData::from_static(include_bytes!("../assets/Phosphor-Auswahl.ttf"))));
+    fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "normal".into());
+    fonts.families.insert(FontFamily::Name("fett".into()), vec!["fett".into(), "normal".into()]);
+    fonts.families.insert(FontFamily::Name("symbole".into()), vec!["symbole".into(), "normal".into()]);
+    fonts
+}
+
 pub fn starten() -> eframe::Result {
+    let symbol = eframe::icon_data::from_png_bytes(include_bytes!("../assets/symbol.png")).unwrap_or_default();
     let optionen = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([960.0, 860.0]).with_min_inner_size([900.0, 560.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1120.0, 920.0]).with_min_inner_size([760.0, 520.0]).with_icon(symbol),
         ..Default::default()
     };
-    eframe::run_native("ERechnung", optionen, Box::new(|cc| {
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert("liberation".into(), Arc::new(egui::FontData::from_static(pdf::NORMAL)));
-        fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "liberation".into());
-        cc.egui_ctx.set_fonts(fonts);
-        cc.egui_ctx.set_theme(egui::Theme::Light);
-        cc.egui_ctx.all_styles_mut(|st| {
-            for (art, f) in &mut st.text_styles {
-                f.size = if *art == egui::TextStyle::Heading { 19.0 } else { 15.5 };
+    eframe::run_native(NAME, optionen, Box::new(|cc| {
+        let ctx = &cc.egui_ctx;
+        ctx.set_fonts(schriften());
+        ctx.set_theme(egui::Theme::Light);
+        ctx.all_styles_mut(|st| {
+            for f in st.text_styles.values_mut() {
+                f.size = 17.0;
             }
-            st.spacing.button_padding = egui::vec2(10.0, 5.0);
-            st.visuals.override_text_color = Some(Color32::from_gray(20));
-            st.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::from_gray(150));
+            st.spacing.button_padding = vec2(14.0, 6.0);
+            st.spacing.interact_size.y = 34.0;
+            st.spacing.icon_spacing = 9.0;
+            st.spacing.icon_width = 22.0;
+            st.spacing.icon_width_inner = 13.0;
+            // Breite, immer sichtbare Bildlaufleiste statt der schwebenden.
+            st.spacing.scroll = egui::style::ScrollStyle::solid();
+            st.spacing.scroll.bar_width = 14.0;
+            let v = &mut st.visuals;
+            v.override_text_color = Some(Color32::from_gray(20));
+            v.hyperlink_color = BLAU;
+            v.selection.bg_fill = HELLBLAU;
+            v.selection.stroke = Stroke::new(2.0, BLAU);
+            v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_gray(140));
+            v.widgets.inactive.weak_bg_fill = Color32::from_gray(251);
+            v.widgets.hovered.bg_stroke = Stroke::new(1.0, BLAU);
+            v.widgets.hovered.weak_bg_fill = Color32::from_rgb(229, 241, 251);
         });
         let (s, warnung) = laden(&datei());
-        Ok(Box::new(App { e: leere_eingabe(&s), seite: if s.name.is_empty() { Seite::Daten } else { Seite::Rechnung }, bearbeiten: false, liste: vec![], s, meldung: warnung.map(Err), dateien: vec![] }))
+        if s.zoom > 0.0 {
+            ctx.set_zoom_factor(s.zoom);
+        }
+        let e = leere_eingabe(&s);
+        let mut app = App {
+            stand: e.clone(),
+            e,
+            seite: if s.name.is_empty() { Seite::Daten } else { Seite::Rechnung },
+            vorhanden: None,
+            liste: vec![],
+            dialog: None,
+            dialog_neu: false,
+            status: String::new(),
+            schliessen: false,
+            s,
+        };
+        if let Some(w) = warnung {
+            app.fehler("Gespeicherte Angaben nicht lesbar", w);
+        }
+        Ok(Box::new(app))
     }))
 }

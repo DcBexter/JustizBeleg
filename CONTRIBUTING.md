@@ -26,4 +26,19 @@ Renovate sammelt alle Updates und mergt sie einmal im Monat automatisch, sofern 
 
 Für ein Release die Version in `Cargo.toml` erhöhen und einen Tag `v*` pushen. Der Build veröffentlicht es dann.
 
-Die Schrift Liberation Sans steht unter der SIL Open Font License (`assets/`).
+## Signatur der Windows-Version
+
+Der Release-Build kann `ERechnung.exe` über [SignPath](https://signpath.org) signieren lassen, kostenlos für Open-Source-Projekte. Der Schritt läuft erst, wenn unter *Settings → Secrets and variables → Actions* Folgendes eingetragen ist:
+
+| Art | Name | Wert |
+|---|---|---|
+| Variable | `SIGNPATH_ORGANIZATION_ID` | ID der Organisation bei SignPath |
+| Variable | `SIGNPATH_PROJECT_SLUG` | Kurzname des Projekts |
+| Variable | `SIGNPATH_POLICY_SLUG` | Kurzname der Signing Policy |
+| Secret | `SIGNPATH_API_TOKEN` | Token eines Benutzers mit dem Recht „Submitter“ |
+
+SignPath verlangt bei jedem Release eine Freigabe von Hand. Der Build wartet darauf bis zu fünf Stunden.
+
+## Mitgelieferte Schriften
+
+Liberation Sans steht unter der SIL Open Font License, die Symbole von [Phosphor](https://phosphoricons.com) unter der MIT-Lizenz (`assets/`).
