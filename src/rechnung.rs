@@ -22,6 +22,8 @@ pub struct Stammdaten {
     /// Stundensätze der Honorargruppen M2 und M3 (JVEG, Anlage 1 Teil 2).
     pub satz_m2: String,
     pub satz_m3: String,
+    /// M2 und M3 sind einmal mit den gesetzlichen Sätzen ausgefüllt worden. Wer sie löscht, behält sie leer.
+    pub saetze_vorbelegt: bool,
     pub zahlungsziel: String,
     pub ordner: String,
     pub letzte_nummer: String,
@@ -39,10 +41,19 @@ pub struct Stammdaten {
 }
 
 impl Stammdaten {
-    /// Alle eingetragenen Stundensätze mit ihrem Namen.
+    pub fn saetze_vorbelegen(&mut self) {
+        if !self.saetze_vorbelegt && self.satz_m2.trim().is_empty() && self.satz_m3.trim().is_empty() {
+            (self.satz_m2, self.satz_m3) = ("98,00".into(), "131,00".into());
+        }
+        self.saetze_vorbelegt = true;
+    }
+
+    /// Alle eingetragenen Stundensätze mit ihrem Namen, jeder Betrag nur einmal.
     pub fn saetze(&self) -> Vec<(&'static str, &str)> {
         let m = |satz| if self.ohne_jveg { "" } else { satz };
-        [("M2", m(&self.satz_m2)), ("M3", m(&self.satz_m3)), ("Anderer", &self.stundensatz)]
+        let (m2, m3) = (m(&self.satz_m2), m(&self.satz_m3));
+        let doppelt = zahl(&self.stundensatz).is_ok_and(|x| [m2, m3].iter().any(|m| zahl(m) == Ok(x)));
+        [("M2", m2), ("M3", m3), ("Anderer", if doppelt { "" } else { &self.stundensatz })]
             .into_iter()
             .map(|(name, satz)| (name, satz.trim()))
             .filter(|(_, satz)| !satz.is_empty() && zahl(satz).is_ok())
@@ -1082,12 +1093,28 @@ mod tests {
     }
 
     #[test]
+    fn gesetzliche_saetze_nur_einmal_vorbelegt() {
+        let mut s = Stammdaten { stundensatz: "120,00".into(), ..Default::default() };
+        s.saetze_vorbelegen();
+        assert_eq!((s.satz_m2.as_str(), s.satz_m3.as_str(), s.stundensatz.as_str()), ("98,00", "131,00", "120,00"));
+        (s.satz_m2, s.satz_m3) = Default::default();
+        s.saetze_vorbelegen();
+        assert!(s.satz_m2.is_empty() && s.satz_m3.is_empty());
+        let mut s = Stammdaten { satz_m3: "120,00".into(), ..Default::default() };
+        s.saetze_vorbelegen();
+        assert_eq!((s.satz_m2.as_str(), s.satz_m3.as_str()), ("", "120,00"));
+    }
+
+    #[test]
     fn stundensatz_nur_vorgegeben_wenn_eindeutig() {
         let mut s = Stammdaten { satz_m3: "131,00".into(), ..Default::default() };
         assert_eq!(s.satz_vorgabe(), "131,00");
         s.satz_m2 = "98,00".into();
         assert_eq!((s.satz_vorgabe().as_str(), s.saetze()), ("", vec![("M2", "98,00"), ("M3", "131,00")]));
+        s.stundensatz = "131".into();
+        assert_eq!(s.saetze().len(), 2);
         s.stundensatz = "120,00".into();
+        assert_eq!(s.saetze().len(), 3);
         s.ohne_jveg = true;
         assert_eq!(s.satz_vorgabe(), "120,00");
     }

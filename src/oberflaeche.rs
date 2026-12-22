@@ -706,16 +706,16 @@ fn abrechnung_karte(ui: &mut egui::Ui, s: &mut Stammdaten, streng: bool) {
         gitter("abrechnung").show(ui, |ui| {
             if !s.ohne_jveg {
                 let f = falsch(&s.satz_m2, zahl);
-                zeile(ui, "Stundensatz M2 in €", &mut s.satz_m2, "98,00", 118.0, f);
+                zeile(ui, "Stundensatz M2 in €", &mut s.satz_m2, "z. B. 98,00", 118.0, f);
                 let f = falsch(&s.satz_m3, zahl);
-                zeile(ui, "Stundensatz M3 in €", &mut s.satz_m3, "131,00", 118.0, f);
+                zeile(ui, "Stundensatz M3 in €", &mut s.satz_m3, "z. B. 131,00", 118.0, f);
             }
             let name = if s.ohne_jveg { "Üblicher Stundensatz in €" } else { "Anderer Stundensatz in € (freiwillig)" };
             let f = falsch(&s.stundensatz, zahl);
-            zeile(ui, name, &mut s.stundensatz, "120,00", 118.0, f);
+            zeile(ui, name, &mut s.stundensatz, "z. B. 120,00", 118.0, f);
             let f = falsch(&s.zahlungsziel, |z| z.trim().parse::<u16>().map_err(|_| "Bitte ganze Tage eingeben".into()));
             let f = fehlt(streng, &s.zahlungsziel, f);
-            zeile(ui, "Zahlbar innerhalb von Tagen", &mut s.zahlungsziel, "30", 80.0, f);
+            zeile(ui, "Zahlbar innerhalb von Tagen", &mut s.zahlungsziel, "z. B. 30", 80.0, f);
         });
         ui.add_space(6.0);
         let mut jveg = !s.ohne_jveg;
@@ -1304,7 +1304,7 @@ impl App {
                     ui.end_row();
                 }
                 let f = fehlt(streng && e.hat_zeit(), &e.stundensatz, falsch(&e.stundensatz, zahl));
-                zeile(ui, "Stundensatz in €", &mut e.stundensatz, "120,00", 118.0, f);
+                zeile(ui, "Stundensatz in €", &mut e.stundensatz, "z. B. 120,00", 118.0, f);
             });
         });
     }
@@ -2193,6 +2193,7 @@ fn app_laden(ctx: &egui::Context) -> App {
     let symbol = symbolbild();
     let logo = egui::ColorImage::from_rgba_unmultiplied([symbol.width as usize, symbol.height as usize], &symbol.rgba);
     let (mut s, warnung) = laden(&datei());
+    s.saetze_vorbelegen();
     if !update::ist_neuer(&s.update_version, update::VERSION) {
         s.update_version.clear();
     }
