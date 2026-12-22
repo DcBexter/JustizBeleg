@@ -940,6 +940,11 @@ impl App {
         steuer_karte(ui, &mut self.s);
         abrechnung_karte(ui, &mut self.s);
         self.ordner_waehlen |= ordner_karte(ui, &self.s);
+        ui.add_space(6.0);
+        if knopf(ui, "Einrichtung erneut starten").on_hover_text("Alle Angaben Schritt für Schritt durchgehen. Sie bleiben ausgefüllt.").clicked() {
+            self.schritt = 0;
+            self.gehe_zu(Seite::Einrichtung);
+        }
     }
 
     fn seite_einrichtung(&mut self, ui: &mut egui::Ui) {
@@ -956,7 +961,7 @@ impl App {
                     ui.vertical(|ui| {
                         ui.add_space(14.0);
                         ui.label(fett("Willkommen!", 30.0));
-                        ui.label("In wenigen Schritten ist alles für die erste Rechnung bereit.");
+                        ui.label("In wenigen Schritten ist alles für die Rechnungen bereit.");
                     });
                 });
                 ui.add_space(16.0);
@@ -991,7 +996,7 @@ impl App {
                     if fehlt.is_empty() {
                         ui.horizontal(|ui| {
                             ui.label(symbol_text(symbol::FERTIG, 30.0, GRUEN));
-                            ui.label("Die Angaben sind vollständig. Jetzt kann die erste Rechnung geschrieben werden.");
+                            ui.label("Die Angaben sind vollständig. Jetzt können Rechnungen geschrieben werden.");
                         });
                     } else {
                         ui.label("Für eine gültige Rechnung wird noch gebraucht:");
@@ -1015,7 +1020,7 @@ impl App {
             }
             let text = match self.schritt {
                 0 => "Los geht’s",
-                _ if letzter => "Zur ersten Rechnung",
+                _ if letzter => "Zur Rechnung",
                 _ => "Weiter",
             };
             if ui.add(egui::Button::new(fett(text, 20.0).color(Color32::WHITE)).fill(BLAU).min_size(vec2(180.0, 48.0))).clicked() {
@@ -1028,7 +1033,7 @@ impl App {
             }
             if !letzter {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if knopf(ui, "Einrichtung überspringen").clicked() {
+                    if knopf(ui, if self.s.eingerichtet { "Einrichtung beenden" } else { "Einrichtung überspringen" }).clicked() {
                         self.einrichtung_beenden();
                     }
                 });
