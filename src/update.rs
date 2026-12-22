@@ -15,7 +15,19 @@ const ABSTAND: i64 = 6 * 60 * 60;
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    #[serde(default)]
+    published_at: String,
     assets: Vec<Datei>,
+}
+
+impl Release {
+    fn version(&self) -> String {
+        self.tag_name.trim_start_matches('v').into()
+    }
+
+    fn datei(&self) -> Option<&Datei> {
+        self.assets.iter().find(|a| a.name == DATEI)
+    }
 }
 
 #[derive(Deserialize)]
@@ -57,15 +69,22 @@ fn holen(url: &str, minuten: u64) -> Result<Vec<u8>, String> {
     antwort.body_mut().with_config().limit(200 << 20).read_to_vec().map_err(|f| format!("Der Download wurde unterbrochen: {f}"))
 }
 
-fn neuestes() -> Result<Release, String> {
-    let url = format!("{}/releases/latest", REPO.replace("https://github.com/", "https://api.github.com/repos/"));
+fn github<T: serde::de::DeserializeOwned>(was: &str) -> Result<T, String> {
+    let url = format!("{}/{was}", REPO.replace("https://github.com/", "https://api.github.com/repos/"));
     serde_json::from_slice(&holen(&url, 1)?).map_err(|f| format!("Unerwartete Antwort von GitHub: {f}"))
 }
 
 /// Liefert die Versionsnummer, falls es eine neuere gibt.
 pub fn suchen() -> Result<Option<String>, String> {
-    let r = neuestes()?;
-    Ok(ist_neuer(&r.tag_name, VERSION).then(|| r.tag_name.trim_start_matches('v').to_string()))
+    let r: Release = github("releases/latest")?;
+    Ok(ist_neuer(&r.tag_name, VERSION).then(|| r.version()))
+}
+
+/// Alle Versionen für dieses System mit Datum, die neueste zuerst.
+pub fn versionen() -> Result<Vec<(String, String)>, String> {
+    let alle: Vec<Release> = github("releases?per_page=100")?;
+    let tag = |r: &Release| chrono::DateTime::parse_from_rfc3339(&r.published_at).map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_default();
+    Ok(alle.iter().filter(|r| r.datei().is_some()).map(|r| (r.version(), tag(r))).collect())
 }
 
 fn mit_endung(p: &Path, endung: &str) -> PathBuf {
@@ -79,13 +98,10 @@ fn pruefsumme_ok(daten: &[u8], digest: Option<&str>) -> bool {
     digest.and_then(|d| d.strip_prefix("sha256:")).is_some_and(|soll| soll.eq_ignore_ascii_case(&ist))
 }
 
-/// Lädt die neueste Version, prüft sie und tauscht die Programmdatei aus. Liefert die Datei zum Neustarten.
-pub fn installieren() -> Result<PathBuf, String> {
-    let r = neuestes()?;
-    if !ist_neuer(&r.tag_name, VERSION) {
-        return Err("Es gibt keine neuere Version mehr.".into());
-    }
-    let datei = r.assets.iter().find(|a| a.name == DATEI).ok_or(format!("Version {} enthält keine Datei für dieses System.", r.tag_name))?;
+/// Lädt die Version, prüft sie und tauscht die Programmdatei aus. Liefert die Datei zum Neustarten.
+pub fn installieren(version: &str) -> Result<PathBuf, String> {
+    let r: Release = github(&format!("releases/tags/v{version}"))?;
+    let datei = r.datei().ok_or(format!("Version {version} enthält keine Datei für dieses System."))?;
     let daten = holen(&datei.browser_download_url, 15)?;
     if !pruefsumme_ok(&daten, datei.digest.as_deref()) {
         return Err("Die geladene Datei ist beschädigt. Es wurde nichts verändert.".into());

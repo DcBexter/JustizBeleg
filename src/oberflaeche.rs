@@ -86,6 +86,8 @@ enum Dialog {
     Ueber,
     /// Neue Version, Rückfrage vor der Installation
     Update(String),
+    /// Alle Versionen mit Datum
+    Versionen(Vec<(String, String)>),
     /// Lässt sich nicht schließen, das Programm startet danach von selbst neu.
     Installiert,
 }
@@ -94,6 +96,7 @@ enum Dialog {
 enum Meldung {
     /// Von Hand angestoßen?, neue Version
     Gesucht(bool, Result<Option<String>, String>),
+    Versionen(Result<Vec<(String, String)>, String>),
     Installiert(Result<PathBuf, String>),
 }
 
@@ -780,6 +783,11 @@ impl App {
         self.im_hintergrund(ctx, move || Meldung::Gesucht(von_hand, update::suchen()));
     }
 
+    fn installieren(&mut self, ctx: &egui::Context, version: String) {
+        self.im_hintergrund(ctx, move || Meldung::Installiert(update::installieren(&version)));
+        self.zeige(Dialog::Installiert);
+    }
+
     fn meldung_abholen(&mut self) {
         let Some(m) = self.hintergrund.as_ref().and_then(|h| h.try_recv().ok()) else { return };
         self.hintergrund = None;
@@ -798,9 +806,11 @@ impl App {
             // Ohne Internet soll der Start nicht mit einer Fehlermeldung beginnen.
             Meldung::Gesucht(false, Err(_)) => {}
             Meldung::Gesucht(true, Err(f)) => self.fehler("Die Suche nach Updates hat nicht geklappt", f),
+            Meldung::Versionen(Ok(v)) => self.zeige(Dialog::Versionen(v)),
+            Meldung::Versionen(Err(f)) => self.fehler("Die Versionen ließen sich nicht laden", f),
             Meldung::Installiert(Err(f)) => {
                 self.dialog = None;
-                self.fehler("Das Update wurde nicht installiert", f);
+                self.fehler("Die Installation hat nicht geklappt", f);
             }
             Meldung::Installiert(Ok(exe)) => {
                 if self.e != self.stand
@@ -818,24 +828,28 @@ impl App {
 
     fn update_knopf(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        let neue = !self.s.update_version.is_empty();
         if self.hintergrund.is_some() {
             bandknopf(ui, symbol::SUCHEN, "Suche\nläuft …", false, false);
-        } else if self.s.update_version.is_empty() {
-            if bandknopf(ui, symbol::SUCHEN, "Updates\nsuchen", false, true) {
-                self.update_suchen(&ctx, true);
-            }
         } else {
-            if bandknopf(ui, symbol::LADEN, "Update\ninstallieren", true, true) {
-                self.zeige(Dialog::Update(self.s.update_version.clone()));
+            if neue {
+                if bandknopf(ui, symbol::LADEN, "Update\ninstallieren", true, true) {
+                    self.zeige(Dialog::Update(self.s.update_version.clone()));
+                }
+            } else if bandknopf(ui, symbol::SUCHEN, "Updates\nsuchen", false, true) {
+                self.update_suchen(&ctx, true);
             }
             let (rect, r) = ui.allocate_exact_size(vec2(26.0, 84.0), Sense::click());
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Weitere Möglichkeiten zum Update"));
             let rahmen = if r.has_focus() { Stroke::new(2.0, BLAU) } else { Stroke::NONE };
-            ui.painter().rect(rect, 6.0, if r.hovered() { Color32::from_gray(232) } else { HELLBLAU }, rahmen, egui::StrokeKind::Inside);
+            ui.painter().rect(rect, 6.0, if r.hovered() { Color32::from_gray(232) } else if neue { HELLBLAU } else { Color32::TRANSPARENT }, rahmen, egui::StrokeKind::Inside);
             ui.painter().text(rect.center(), Align2::CENTER_CENTER, symbol::PFEIL, FontId::new(16.0, FontFamily::Name("symbole".into())), BLAU);
             egui::Popup::menu(&r).show(|ui| {
-                if ui.button("Erneut nach Updates suchen").clicked() {
+                if neue && ui.button("Erneut nach Updates suchen").clicked() {
                     self.update_suchen(&ctx, true);
+                }
+                if ui.button("Andere Version installieren …").clicked() {
+                    self.im_hintergrund(&ctx, || Meldung::Versionen(update::versionen()));
                 }
                 if ui.button("Was ist neu?").clicked() {
                     ctx.open_url(egui::OpenUrl::new_tab(format!("{}/releases", update::REPO)));
@@ -1599,17 +1613,37 @@ impl App {
                 ui.horizontal(|ui| {
                     if haupt(ui, "Jetzt installieren") {
                         offen = false;
-                        let ctx = ui.ctx().clone();
-                        self.im_hintergrund(&ctx, || Meldung::Installiert(update::installieren()));
-                        self.zeige(Dialog::Installiert);
+                        self.installieren(ui.ctx(), version.clone());
                     }
                     if knopf(ui, "Später").clicked() {
                         offen = false;
                     }
                 });
             }
+            Dialog::Versionen(alle) => {
+                kopf(ui, symbol::LADEN, BLAU, "Andere Version installieren");
+                ui.label("Falls eine neue Version Probleme macht, lässt sich hier eine frühere installieren. Alle Rechnungen und Angaben bleiben erhalten.");
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    egui::Grid::new("versionen").num_columns(3).striped(true).spacing([28.0, 8.0]).show(ui, |ui| {
+                        for (version, datum) in alle.iter() {
+                            ui.label(fett(version, 17.0));
+                            ui.label(datum);
+                            if version == update::VERSION {
+                                ui.label("ist installiert");
+                            } else if knopf(ui, "Installieren").clicked() {
+                                offen = false;
+                                self.installieren(ui.ctx(), version.clone());
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+                ui.add_space(14.0);
+                ui.horizontal(|ui| offen &= !haupt(ui, "Abbrechen"));
+            }
             Dialog::Installiert => {
-                kopf(ui, symbol::LADEN, BLAU, "Das Update wird installiert");
+                kopf(ui, symbol::LADEN, BLAU, "Die Version wird installiert");
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label("Bitte einen Moment warten, das Programm startet gleich neu.");
@@ -1840,7 +1874,7 @@ fn app_laden(ctx: &egui::Context) -> App {
     };
     if let Some((e, vorhanden)) = std::fs::read(entwurf_datei()).ok().and_then(|t| serde_json::from_slice(&t).ok()) {
         (app.e, app.vorhanden, app.seite) = (e, vorhanden, Seite::Rechnung);
-        app.status = "Das Programm ist jetzt aktuell. Die angefangene Rechnung ist wieder da.".into();
+        app.status = format!("Version {} läuft jetzt. Die angefangene Rechnung ist wieder da.", update::VERSION);
         let _ = std::fs::remove_file(entwurf_datei());
     }
     if !app.s.ohne_update_suche && update::faellig(app.s.update_geprueft, chrono::Utc::now().timestamp()) {
