@@ -23,7 +23,7 @@ Die Schriftgröße lässt sich oben im Menüband ändern.
 
 Die nächste Rechnungsnummer schlägt das Programm selbst vor.
 
-Unter **Meine Rechnungen** stehen alle Rechnungen aus dem Rechnungsordner. Dort lässt sich jede ansehen, als **Vorlage** für eine neue übernehmen oder **ändern**. Ändern ersetzt die vorhandenen Dateien und ist deshalb nur für Rechnungen gedacht, die noch nicht verschickt sind.
+Unter **Meine Rechnungen** stehen alle Rechnungen aus dem Rechnungsordner. Welcher Ordner das ist, lässt sich unter **Meine Daten** auswählen. Dort lässt sich jede ansehen, als **Vorlage** für eine neue übernehmen oder **ändern**. Ändern ersetzt die vorhandenen Dateien und ist deshalb nur für Rechnungen gedacht, die noch nicht verschickt sind.
 
 ## Welche Datei verschicken?
 

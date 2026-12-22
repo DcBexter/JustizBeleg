@@ -36,7 +36,7 @@ fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> Resu
     }
     std::fs::create_dir_all(ordner).map_err(|f| format!("Ordner {} lässt sich nicht anlegen: {f}", ordner.display()))?;
     if !ersetzen && let Some((p, _)) = dateien.iter().find(|(p, _)| p.exists()) {
-        return Err(format!("{} gibt es schon. Bitte eine neue Rechnungsnummer wählen oder die Rechnung unter „Meine Rechnungen“ bearbeiten.", p.display()));
+        return Err(format!("{} gibt es schon. Bitte eine neue Rechnungsnummer wählen oder die Rechnung unter „Meine Rechnungen“ ändern.", p.display()));
     }
     for (p, inhalt) in &dateien {
         schreiben(p, inhalt).map_err(|f| format!("{} lässt sich nicht speichern. Ist die Datei noch geöffnet? ({f})", p.display()))?;

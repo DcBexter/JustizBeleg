@@ -19,9 +19,6 @@ mod symbol {
     pub const LISTE: &str = "\u{e710}";
     pub const ADRESSEN: &str = "\u{e6f8}";
     pub const PERSON: &str = "\u{e4c4}";
-    pub const NEU: &str = "\u{e236}";
-    pub const ANSEHEN: &str = "\u{e220}";
-    pub const ORDNER: &str = "\u{e256}";
     pub const GROESSER: &str = "\u{e310}";
     pub const KLEINER: &str = "\u{e30e}";
     pub const HILFE: &str = "\u{e3e8}";
@@ -55,8 +52,8 @@ enum Danach {
 
 enum Dialog {
     Hinweis(String, Vec<String>),
-    /// Dateien der gerade erstellten Rechnung, das PDF zuerst.
-    Fertig(Vec<PathBuf>),
+    /// Nummer und Dateien der gerade erstellten Rechnung, das PDF zuerst.
+    Fertig(String, Vec<PathBuf>),
     Ersetzen,
     Verwerfen(Danach),
     /// Platz in der Liste (`None` = neu), Eingaben, Fehler
@@ -79,6 +76,8 @@ struct App {
     dialog_neu: bool,
     status: String,
     schliessen: bool,
+    /// Die Ordnerauswahl braucht das Fenster und öffnet sich deshalb erst am Ende des Bildaufbaus.
+    ordner_waehlen: bool,
 }
 
 fn datei() -> PathBuf {
@@ -178,9 +177,7 @@ fn karte(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)) {
 
 /// Schaltfläche im Menüband: großes Symbol, darunter bis zu zwei Zeilen Text.
 fn bandknopf(ui: &mut egui::Ui, zeichen: &str, titel: &str, gewaehlt: bool, an: bool) -> bool {
-    // Bei großer Schrift etwas schmaler, damit alle zehn Schaltflächen sichtbar bleiben.
-    let breite = (ui.ctx().content_rect().width() / 10.0 - 11.0).clamp(80.0, 94.0);
-    let (rect, r) = ui.allocate_exact_size(vec2(breite, 84.0), if an { Sense::click() } else { Sense::hover() });
+    let (rect, r) = ui.allocate_exact_size(vec2(96.0, 84.0), if an { Sense::click() } else { Sense::hover() });
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, an, gewaehlt, titel.replace('\n', " ")));
     let fuellung = if gewaehlt { HELLBLAU } else if an && r.hovered() { Color32::from_gray(232) } else { Color32::TRANSPARENT };
     let rahmen = if r.has_focus() { Stroke::new(2.0, BLAU) } else { Stroke::NONE };
@@ -387,13 +384,15 @@ impl App {
                 if self.vorhanden.is_none() {
                     self.s.letzte_nummer = self.e.nummer.trim().into();
                 }
-                self.vorhanden = dateien.first().cloned();
-                self.stand = self.e.clone();
-                self.status.clear();
-                self.zeige(Dialog::Fertig(dateien));
-                self.daten_sichern();
-                if let Err(f) = sichern(&eingabe_datei(&dateiname(&self.e.nummer)), &self.e) {
-                    self.fehler("Hinweis", format!("Die Rechnung ist fertig, lässt sich später aber nicht bearbeiten: {f}"));
+                let e = self.e.clone();
+                let gesichert = sichern(&eingabe_datei(&dateiname(&e.nummer)), &e);
+                self.ausfuehren(Danach::Neu(Gericht::default()));
+                self.gehe_zu(Seite::Liste);
+                match gesichert {
+                    // Ein Fehler beim Speichern der eigenen Angaben geht vor.
+                    Ok(()) if self.dialog.is_some() => {}
+                    Ok(()) => self.zeige(Dialog::Fertig(e.nummer.trim().into(), dateien)),
+                    Err(f) => self.fehler("Hinweis", format!("Die Rechnung ist fertig, lässt sich später aber nicht ändern: {f}")),
                 }
             }
         }
@@ -408,23 +407,14 @@ impl App {
                     (Seite::Empfaenger, symbol::ADRESSEN, "Empfänger"),
                     (Seite::Daten, symbol::PERSON, "Meine\nDaten"),
                 ] {
-                    if bandknopf(ui, zeichen, titel, self.seite == seite, true) && self.seite != seite {
-                        self.gehe_zu(seite);
+                    if bandknopf(ui, zeichen, titel, self.seite == seite, true) {
+                        // Eine angefangene Rechnung bleibt stehen, sonst beginnt eine neue.
+                        if seite == Seite::Rechnung && self.e == self.stand {
+                            self.ausfuehren(Danach::Neu(Gericht::default()));
+                        } else if self.seite != seite {
+                            self.gehe_zu(seite);
+                        }
                     }
-                }
-            });
-            ui.separator();
-            bandgruppe(ui, "Rechnung", |ui| {
-                if bandknopf(ui, symbol::NEU, "Neue\nRechnung", false, true) {
-                    self.wechseln(Danach::Neu(Gericht::default()));
-                }
-                if bandknopf(ui, symbol::ANSEHEN, "Rechnung\nansehen", false, self.vorhanden.is_some())
-                    && let Some(p) = self.vorhanden.clone()
-                {
-                    self.oeffnen(&p);
-                }
-                if bandknopf(ui, symbol::ORDNER, "Ordner\nöffnen", false, true) {
-                    self.ordner_oeffnen();
                 }
             });
             ui.separator();
@@ -648,7 +638,12 @@ impl App {
                 }
             });
         });
-        hinweis(ui, format!("Gespeichert in {}", self.s.ordner));
+        ui.horizontal(|ui| {
+            if knopf(ui, "Ordner öffnen").clicked() {
+                self.ordner_oeffnen();
+            }
+            hinweis(ui, format!("Gespeichert in {}", self.s.ordner));
+        });
         if let Some(p) = oeffnen {
             self.oeffnen(&p);
         }
@@ -735,7 +730,16 @@ impl App {
                 zeile(ui, "Üblicher Stundensatz in €", &mut s.stundensatz, "120,00", 118.0, f);
                 let f = falsch(&s.zahlungsziel, |z| z.trim().parse::<u16>().map_err(|_| "Bitte ganze Tage eingeben".into()));
                 zeile(ui, "Zahlbar innerhalb von Tagen", &mut s.zahlungsziel, "30", 80.0, f);
-                zeile(ui, "Rechnungen speichern in", &mut s.ordner, "", 560.0, None);
+                ui.label("Rechnungen speichern in");
+                ui.vertical(|ui| {
+                    // Lange Pfade umbrechen statt die Seite breiter zu machen.
+                    ui.set_width(620.0);
+                    ui.label(&s.ordner);
+                    if knopf(ui, "Ordner auswählen …").clicked() {
+                        self.ordner_waehlen = true;
+                    }
+                });
+                ui.end_row();
             });
             ui.add_space(6.0);
             let mut jveg = !s.ohne_jveg;
@@ -752,6 +756,9 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add(egui::Button::new(fett(titel, 21.0).color(Color32::WHITE)).fill(BLAU).min_size(vec2(240.0, 56.0))).clicked() {
                     self.erstellen();
+                }
+                if self.e != self.stand && ui.add(egui::Button::new("Verwerfen …").min_size(vec2(0.0, 56.0))).clicked() {
+                    self.wechseln(Danach::Neu(Gericht::default()));
                 }
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| match rechnung {
                     Ok(r) => {
@@ -810,8 +817,8 @@ impl App {
                     }
                 });
             }
-            Dialog::Fertig(dateien) => {
-                kopf(ui, symbol::FERTIG, GRUEN, &format!("Rechnung {} ist fertig", self.e.nummer.trim()));
+            Dialog::Fertig(nummer, dateien) => {
+                kopf(ui, symbol::FERTIG, GRUEN, &format!("Rechnung {nummer} ist fertig"));
                 let mut oeffnen = None;
                 for p in dateien.iter() {
                     let xml = p.extension().is_some_and(|x| x == "xml");
@@ -825,7 +832,7 @@ impl App {
                     });
                     ui.add_space(6.0);
                 }
-                hinweis(ui, format!("Gespeichert in {}", self.s.ordner));
+                hinweis(ui, format!("Gespeichert in {}. Später zu finden unter „Meine Rechnungen“.", self.s.ordner));
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     if haupt(ui, "Rechnung ansehen") {
@@ -833,10 +840,6 @@ impl App {
                     }
                     if knopf(ui, "Ordner öffnen").clicked() {
                         self.ordner_oeffnen();
-                    }
-                    if knopf(ui, "Neue Rechnung").clicked() {
-                        self.ausfuehren(Danach::Neu(Gericht::default()));
-                        offen = false;
                     }
                     if knopf(ui, "Schließen").clicked() {
                         offen = false;
@@ -1000,7 +1003,7 @@ fn ist_belegt(s: &str) -> bool {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, fenster: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.s.zoom = ctx.zoom_factor();
         if self.dialog.is_none() {
@@ -1044,6 +1047,14 @@ impl eframe::App for App {
             });
         });
         self.dialog(&ctx);
+        if std::mem::take(&mut self.ordner_waehlen) {
+            let wahl = rfd::FileDialog::new().set_parent(fenster).set_title("Ordner für die Rechnungen auswählen").set_directory(self.s.ordner.trim());
+            if let Some(p) = wahl.pick_folder() {
+                self.s.ordner = p.display().to_string();
+                self.status = "Neuer Ordner gespeichert. Schon erstellte Rechnungen bleiben im bisherigen Ordner.".into();
+                self.daten_sichern();
+            }
+        }
         if self.schliessen {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -1116,6 +1127,7 @@ pub fn starten() -> eframe::Result {
             dialog_neu: false,
             status: String::new(),
             schliessen: false,
+            ordner_waehlen: false,
             s,
         };
         if let Some(w) = warnung {
