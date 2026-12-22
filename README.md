@@ -28,7 +28,7 @@ Verlangt eine Behörde eine reine XRechnung, beim Empfänger die Leitweg-ID eint
 
 Abgerechnet wird auf die Minute genau. Nur der letzte Termin in einer Sache wird auf halbe Stunden aufgerundet.
 
-Zum Nachlesen: [§ 8](https://www.gesetze-im-internet.de/jveg/__8.html) Rundung, Reise- und Wartezeit · [§ 9](https://www.gesetze-im-internet.de/jveg/__9.html) Stundensätze · [§ 5](https://www.gesetze-im-internet.de/jveg/__5.html) Fahrtkosten · [§ 7](https://www.gesetze-im-internet.de/jveg/__7.html) und [§ 12](https://www.gesetze-im-internet.de/jveg/__12.html) Auslagen und Umsatzsteuer
+Zum Nachlesen: [§ 8](https://www.gesetze-im-internet.de/jveg/__8.html) Rundung, Reise- und Wartezeit · [§ 9](https://www.gesetze-im-internet.de/jveg/__9.html) Stundensätze · [§ 5](https://www.gesetze-im-internet.de/jveg/__5.html) Fahrtkosten · [§ 7](https://www.gesetze-im-internet.de/jveg/__7.html) und [§ 12](https://www.gesetze-im-internet.de/jveg/__12.html) Auslagen, Schreibgebühr und Umsatzsteuer
 
 ## Gut zu wissen
 

@@ -1,6 +1,6 @@
 use crate::rechnung::{
     ARTEN, Auslage, Eingabe, Fahrt, Gericht, Stammdaten, Termin, berechne, datum, datum_text, euro, heute, iban_ok, leitweg_ok, maengel,
-    mail_ok, minuten, naechste_nummer, telefon_ok, zahl, zeit_text,
+    mail_ok, minuten, naechste_nummer, schreibgebuehr, telefon_ok, zahl, zeit_text,
 };
 use crate::{dateiname, pdf, schreiben, speichern, update};
 use chrono::{Datelike, NaiveDate};
@@ -783,6 +783,82 @@ fn taetigkeit_feld(ui: &mut egui::Ui, t: &mut Termin, breite: f32, streng: bool,
     feld(ui, &mut t.text, "z. B. Ortsbesichtigung", breite, f)
 }
 
+fn art_auswahl(ui: &mut egui::Ui, e: &mut Eingabe, breite: f32) {
+    const OHNE: &str = "Ohne Einleitungstext";
+    const EIGENER: &str = "Eigener Einleitungstext";
+    let l = ui.label("Einleitungstext");
+    let gewaehlt = match e.art() {
+        Some(art) => art.name,
+        None if e.einleitung.is_empty() && !e.eigener_text => OHNE,
+        None => EIGENER,
+    };
+    egui::ComboBox::from_id_salt("art").selected_text(gewaehlt).width(breite).height(400.0).truncate().show_ui(ui, |ui| {
+        for art in &ARTEN {
+            if ui.selectable_label(gewaehlt == art.name, art.name).clicked() {
+                e.art_waehlen(art);
+            }
+        }
+        for (name, eigener) in [(EIGENER, true), (OHNE, false)] {
+            if ui.selectable_label(gewaehlt == name, name).clicked() && gewaehlt != name {
+                e.einleitung.clear();
+                e.eigener_text = eigener;
+            }
+        }
+    }).response.labelled_by(l.id);
+}
+
+/// Zeigt den Text mit eingesetztem Namen. Beide Felder ändern sich gegenseitig.
+fn einleitung_feld(ui: &mut egui::Ui, e: &mut Eingabe) {
+    let l = ui.label("Text auf der Rechnung (lässt sich ändern)");
+    let mut text = e.einleitung_sichtbar();
+    // Feste Id: Das Namensfeld darüber kann beim Tippen verschwinden.
+    let mut feld = egui::TextEdit::multiline(&mut text).id(egui::Id::unique("einleitung")).desired_rows(2).desired_width(f32::INFINITY)
+        .hint_text(RichText::new("z. B. Für die Exploration am 12.01.2027 erlaube ich mir, in Rechnung zu stellen:").color(Color32::from_gray(105)))
+        .show(ui);
+    let r = feld.response.response.labelled_by(l.id);
+    if !r.changed() {
+        return;
+    }
+    e.einleitung_aendern(&text);
+    let neu = e.einleitung_sichtbar();
+    // „…“ ist beim Tippen verschwunden oder wieder da: Die Schreibmarke bleibt vor demselben Resttext.
+    if let Some(marke) = feld.cursor_range.filter(|_| neu != text) {
+        let rest = text.chars().skip(marke.primary.index.0).filter(|c| *c != '…').count();
+        let stelle = egui::text::CCursor::new(neu.chars().count().saturating_sub(rest));
+        feld.state.cursor.set_char_range(Some(egui::text::CCursorRange::one(stelle)));
+        feld.state.store(ui.ctx(), r.id);
+    }
+}
+
+fn satz_auswahl(ui: &mut egui::Ui, saetze: Vec<(&str, &str)>, stundensatz: &mut String, nebeneinander: bool) {
+    // Bei großer Schrift untereinander, damit alles in die Karte passt.
+    let (breite, layout) = if nebeneinander {
+        (0.0, egui::Layout::left_to_right(egui::Align::Center))
+    } else {
+        (190.0, egui::Layout::top_down(egui::Align::Min))
+    };
+    ui.with_layout(layout, |ui| {
+        for (name, satz) in saetze {
+            let knopf = egui::Button::selectable(stundensatz.trim() == satz, format!("{name}: {satz} €"));
+            if ui.add(knopf.frame_when_inactive(true).min_size(vec2(breite, 38.0))).clicked() {
+                *stundensatz = satz.into();
+            }
+        }
+    });
+}
+
+fn schreibgebuehr_feld(ui: &mut egui::Ui, zeichen: &mut String) {
+    mit_titel(ui, "Schreibgebühr (freiwillig)", |ui, l| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let f = falsch(zeichen, schreibgebuehr);
+        feld(ui, zeichen, "z. B. 24300", 120.0, f).labelled_by(l);
+        ui.label("Zeichen");
+        if let Ok(p) = schreibgebuehr(zeichen) {
+            ui.label(format!("= {}", euro(p.netto)));
+        }
+    });
+}
+
 /// Was beim Empfänger noch fehlt oder falsch ist.
 fn empfaenger_fehler(g: &Gericht) -> Vec<String> {
     let mut fehler: Vec<String> = [
@@ -957,7 +1033,7 @@ impl App {
                 status = format!("Aus Rechnung {} übernommen. Bitte Datum und Arbeitszeit eintragen und die Auslagen prüfen.", e.nummer);
                 // Was sich von Termin zu Termin ändert, muss neu eingetragen werden.
                 let termine = e.termine.iter().map(Termin::als_vorlage).collect();
-                (Eingabe { nummer: self.stand.nummer.clone(), datum: heute(), termine, schluss: None, ..*e }, None)
+                (Eingabe { nummer: self.stand.nummer.clone(), datum: heute(), termine, schluss: None, zeichen: String::new(), ..*e }, None)
             }
             Danach::Bearbeiten(e, pdf) => {
                 self.stand = (*e).clone();
@@ -1143,11 +1219,11 @@ impl App {
         let mut dialog = None;
         ui.columns(2, |sp| {
             dialog = self.karte_empfaenger(&mut sp[0]);
+            if self.e.jveg {
+                self.karte_art(&mut sp[0]);
+            }
             self.karte_angaben(&mut sp[1]);
         });
-        if self.e.jveg {
-            self.karte_art(ui);
-        }
         self.karte_taetigkeiten(ui);
         self.karte_auslagen(ui);
         if self.e.jveg && self.e.hat_zeit() {
@@ -1200,7 +1276,8 @@ impl App {
     fn karte_angaben(&mut self, ui: &mut egui::Ui) {
         let streng = self.streng;
         let e = &mut self.e;
-        karte(ui, "2. Angaben zur Rechnung", |ui| {
+        karte(ui, if e.jveg { "3. Angaben zur Rechnung" } else { "2. Angaben zur Rechnung" }, |ui| {
+            let nebeneinander = ui.available_width() > 620.0;
             egui::Grid::new("rechnung_felder").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                 if self.vorhanden.is_some() {
                     ui.label("Rechnungsnummer");
@@ -1222,15 +1299,7 @@ impl App {
                 let saetze = self.s.saetze();
                 if saetze.len() > 1 {
                     ui.label("Satz auswählen");
-                    // Untereinander, damit auch bei großer Schrift alles in die Karte passt.
-                    ui.vertical(|ui| {
-                        for (name, satz) in saetze {
-                            let knopf = egui::Button::selectable(e.stundensatz.trim() == satz, format!("{name}: {satz} €"));
-                            if ui.add(knopf.frame_when_inactive(true).min_size(vec2(190.0, 38.0))).clicked() {
-                                e.stundensatz = satz.into();
-                            }
-                        }
-                    });
+                    satz_auswahl(ui, saetze, &mut e.stundensatz, nebeneinander);
                     ui.end_row();
                 }
                 let f = fehlt(streng && e.hat_zeit(), &e.stundensatz, falsch(&e.stundensatz, zahl));
@@ -1242,31 +1311,25 @@ impl App {
     fn karte_art(&mut self, ui: &mut egui::Ui) {
         let streng = self.streng;
         let e = &mut self.e;
-        karte(ui, "3. Art der Rechnung", |ui| {
-            for art in &ARTEN {
-                if ui.radio(e.einleitung == art.text, art.name).clicked() {
-                    e.art_waehlen(art);
+        karte(ui, "2. Art der Rechnung", |ui| {
+            // Bei großer Schrift ist die halbe Seite schmal.
+            let breite = (ui.available_width() - 170.0).clamp(160.0, 480.0);
+            egui::Grid::new("art").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                art_auswahl(ui, e, breite);
+                ui.end_row();
+                if e.einleitung.contains('…') {
+                    let f = fehlt(streng, &e.person, None);
+                    zeile(ui, "Gutachten über", &mut e.person, "z. B. Herrn Beispiel", breite, f);
                 }
-            }
-            if ui.radio(e.einleitung.is_empty(), "Ohne Einleitungstext").clicked() {
-                e.einleitung.clear();
-            }
-            if e.einleitung.is_empty() {
+            });
+            if e.einleitung.is_empty() && !e.eigener_text {
                 return;
             }
-            ui.add_space(8.0);
-            if e.einleitung.contains('…') {
-                egui::Grid::new("person").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                    let f = fehlt(streng, &e.person, None);
-                    zeile(ui, "Gutachten über", &mut e.person, "z. B. Herrn Beispiel", 400.0, f);
-                });
-                hinweis(ui, "Der Name kommt an die Stelle von „…“ im Einleitungstext.");
-                ui.add_space(4.0);
-            }
-            let l = ui.label("Einleitungstext (lässt sich ändern)");
-            ui.add(egui::TextEdit::multiline(&mut e.einleitung).desired_rows(2).desired_width(f32::INFINITY)).labelled_by(l.id);
+            ui.add_space(4.0);
+            einleitung_feld(ui, e);
         });
     }
+
     fn karte_taetigkeiten(&mut self, ui: &mut egui::Ui) {
         let streng = self.streng;
         let e = &mut self.e;
@@ -1296,13 +1359,13 @@ impl App {
                 e.termine.remove(i);
             }
             ui.add_space(4.0);
-            if e.jveg && e.termine.iter().any(Termin::tag_fehlt) {
-                hinweis(ui, "Bitte „…“ durch das Datum ersetzen, z. B. „am 12.01.2027“.");
-                ui.add_space(4.0);
-            }
             if knopf(ui, "+ Weitere Tätigkeit").clicked() {
                 let datum = e.termine.last().map_or_else(heute, |t| t.datum.clone());
                 e.termine.push(Termin { datum, ..Default::default() });
+            }
+            if e.jveg {
+                ui.add_space(12.0);
+                schreibgebuehr_feld(ui, &mut e.zeichen);
             }
         });
     }
@@ -2303,5 +2366,34 @@ mod tests {
         }
         println!("Mit der Tabulatortaste erreicht: {}", ziele.len());
         assert!(ziele.len() > 300);
+    }
+
+    #[test]
+    fn name_im_einleitungstext_tippen() {
+        use egui::{Event, Key, Modifiers, RawInput};
+        let ctx = egui::Context::default();
+        let nach = " in Rechnung:";
+        let mut e = Eingabe { jveg: true, einleitung: format!("Über …{nach}"), ..Default::default() };
+        let mut tippen = |events: Vec<Event>| {
+            for event in events {
+                ctx.run_ui(RawInput { events: vec![event], ..Default::default() }, |ui| einleitung_feld(ui, &mut e)).textures_delta.clear();
+            }
+            (e.person.clone(), e.einleitung_sichtbar())
+        };
+        let taste = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let text = |t: &str| t.chars().map(|c| Event::Text(c.into())).collect::<Vec<_>>();
+        tippen(vec![Event::PointerGone]);
+        ctx.memory_mut(|m| m.request_focus(egui::Id::unique("einleitung")));
+        tippen(vec![Event::PointerGone, taste(Key::End)]);
+        // Hinter „…“ klicken und tippen
+        tippen(vec![taste(Key::ArrowLeft); nach.chars().count()]);
+        assert_eq!(tippen(text("Herrn Meier")), ("Herrn Meier".into(), format!("Über Herrn Meier{nach}")));
+        // Alles löschen und neu tippen
+        assert_eq!(tippen(vec![taste(Key::Backspace); 11]), (String::new(), format!("Über …{nach}")));
+        assert_eq!(tippen(text("Frau A")), ("Frau A".into(), format!("Über Frau A{nach}")));
+        // Vor „…“ tippen
+        tippen(vec![taste(Key::Backspace); 6]);
+        tippen(vec![taste(Key::ArrowLeft)]);
+        assert_eq!(tippen(text("Max")), ("Max".into(), format!("Über Max{nach}")));
     }
 }
