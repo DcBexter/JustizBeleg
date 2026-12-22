@@ -19,14 +19,14 @@ Schreibt [E-Rechnungen](https://e-rechnung-bund.de/e-rechnung/) für Sachverstä
 ## So geht’s
 
 1. Beim ersten Start die eigenen Angaben eintragen.
-2. Empfänger, Termin, Tätigkeiten und Auslagen eintragen.
+2. Empfänger, Art der Rechnung, Tätigkeiten und Auslagen eintragen.
 3. Auf **Rechnung erstellen** klicken und die PDF-Datei verschicken. Sie ist bereits eine vollständige E-Rechnung.
 
 Verlangt eine Behörde eine reine XRechnung, beim Empfänger die Leitweg-ID eintragen. Dann entsteht zusätzlich eine XML-Datei, und nur diese wird verschickt.
 
 ## Abrechnung nach JVEG
 
-Abgerechnet wird auf die Minute genau. Erst beim letzten Termin wird die Gesamtzeit gerundet, die Zeit aus früheren Rechnungen zum selben Aktenzeichen zählt dabei mit.
+Abgerechnet wird auf die Minute genau. Nur der letzte Termin in einer Sache wird auf halbe Stunden aufgerundet.
 
 Zum Nachlesen: [§ 8](https://www.gesetze-im-internet.de/jveg/__8.html) Rundung, Reise- und Wartezeit · [§ 9](https://www.gesetze-im-internet.de/jveg/__9.html) Stundensätze · [§ 5](https://www.gesetze-im-internet.de/jveg/__5.html) Fahrtkosten · [§ 7](https://www.gesetze-im-internet.de/jveg/__7.html) und [§ 12](https://www.gesetze-im-internet.de/jveg/__12.html) Auslagen und Umsatzsteuer
 
