@@ -906,9 +906,10 @@ fn auslage_zeile(ui: &mut egui::Ui, i: usize, a: &mut Auslage, textbreite: f32, 
                 let f = fehlt(streng, &a.preis_km, falsch(&a.preis_km, zahl));
                 betrag_feld(ui, "Preis je Kilometer", &mut a.preis_km, "€", f);
             }
-            Fahrt::Fahrrad => mit_titel(ui, "Preis", |ui, _| {
-                ui.label("0,00 €");
-            }),
+            Fahrt::Fahrrad => {
+                let f = falsch(&a.preis_rad, zahl);
+                betrag_feld(ui, "Preis (freiwillig)", &mut a.preis_rad, "€", f);
+            }
         }
         mit_titel(ui, "Umsatzsteuer", |ui, l| {
             let (enthalten, ust) = a.steuer();

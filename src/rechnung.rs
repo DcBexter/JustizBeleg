@@ -145,6 +145,8 @@ pub struct Auslage {
     /// Nur beim Pkw
     pub km: String,
     pub preis_km: String,
+    /// Nur beim Fahrrad, leer = 0 €
+    pub preis_rad: String,
     /// Nur noch in Rechnungen bis Version 1.1.1, siehe `Eingabe::fahrzeit_umziehen`.
     #[serde(skip_serializing)]
     pub zeit: String,
@@ -206,7 +208,7 @@ impl Auslage {
 impl Default for Auslage {
     fn default() -> Self {
         Self {
-            art: Fahrt::Andere, text: String::new(), km: String::new(), preis_km: String::new(),
+            art: Fahrt::Andere, text: String::new(), km: String::new(), preis_km: String::new(), preis_rad: String::new(),
             zeit: String::new(), preis: String::new(), enthalten: 7, ust: 19,
         }
     }
@@ -530,8 +532,12 @@ fn auslage(i: usize, a: &Auslage) -> Result<Option<Position>, String> {
                 ..einzeln("Fahrt mit dem Pkw", String::new(), cent(km * preis))
             }
         }
-        // Eine feste Pauschale gibt es im JVEG nicht. Die Fahrt steht trotzdem da, weil ihre Zeit abgerechnet wird.
-        Fahrt::Fahrrad => return Ok(Some(einzeln("Fahrt mit dem Fahrrad", String::new(), Decimal::ZERO))),
+        // Eine feste Pauschale gibt es im JVEG nicht, nur Ersatz für tatsächliche Kosten.
+        // Ohne Kosten steht die Fahrt trotzdem da, weil ihre Zeit abgerechnet wird.
+        Fahrt::Fahrrad => {
+            let netto = if a.preis_rad.trim().is_empty() { Decimal::ZERO } else { cent(betrag(&a.preis_rad, "Preis")?) };
+            return Ok(Some(einzeln("Fahrt mit dem Fahrrad", String::new(), netto)));
+        }
         Fahrt::Oeffentlich | Fahrt::Andere => {
             let name = match (a.text.trim(), a.art) {
                 ("", Fahrt::Oeffentlich) => "Fahrt mit öffentlichen Verkehrsmitteln",
@@ -962,6 +968,11 @@ mod tests {
         e.auslagen = vec![Auslage::neu(Fahrt::Pkw)];
         assert!(berechne(&e).is_err());
         (e.auslagen, e.termine) = (vec![Auslage::neu(Fahrt::Fahrrad)], vec![]);
+        assert!(berechne(&e).is_err());
+        // Tatsächliche Kosten, etwa für ein Leihrad
+        e.auslagen[0].preis_rad = "4,50".into();
+        assert_eq!(berechne(&e).unwrap().netto, dez("4.50"));
+        e.auslagen[0].preis_rad = "viel".into();
         assert!(berechne(&e).is_err());
     }
 
