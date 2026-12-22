@@ -58,7 +58,7 @@ fn selftest(ordner: &Path) -> Result<(), String> {
     teil.nummer = "2027-002-teil".into();
     teil.schluss = Some(false);
     teil.termine.truncate(1);
-    teil.fahrzeit = "0:20".into();
+    teil.auslagen[0].zeit = "0:20".into();
     teil.auslagen[0].ust = 7;
     speichern(ordner, &s, &teil, false)?;
 

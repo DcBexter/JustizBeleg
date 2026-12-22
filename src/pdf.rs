@@ -208,17 +208,23 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
             }
             b.y += 2.0;
         }
-        let fahrt = b.umbruch(e.fahrt_text(), 9.0, false, 340.0);
-        b.platz(65.0 + 12.0 * fahrt.len() as f32);
-        let fahrzeit = minuten(&e.fahrzeit)?;
-        if fahrzeit > 0 {
-            b.rechts(RECHTS, 9.0, false, &zeit_text(fahrzeit));
-            for zeile in fahrt {
+        for a in &e.auslagen {
+            let zeit = minuten(&a.zeit)?;
+            if zeit == 0 {
+                continue;
+            }
+            let zeilen = b.umbruch(&a.text, 9.0, false, 340.0);
+            if b.platz(zeilen.len() as f32 * 12.0) {
+                zeiten_kopf(&mut b, ein_tag);
+            }
+            b.rechts(RECHTS, 9.0, false, &zeit_text(zeit));
+            for zeile in zeilen {
                 b.text(links, 9.0, false, &zeile);
                 b.y += 12.0;
             }
             b.y += 2.0;
         }
+        b.platz(60.0);
         b.y -= 6.0;
         b.linie();
         b.y += 14.0;

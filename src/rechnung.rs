@@ -61,13 +61,13 @@ impl Termin {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Auslage {
     pub text: String,
-    pub menge: String,
+    /// Etwa die Fahrzeit, zählt wie Arbeitszeit.
+    pub zeit: String,
     pub preis: String,
-    pub km: bool,
     /// Im Preis bereits enthaltene USt (%), wird herausgerechnet.
     pub enthalten: u32,
     /// USt (%), die auf der Rechnung aufgeschlagen wird.
@@ -85,15 +85,24 @@ pub struct Eingabe {
     pub gericht: Gericht,
     pub stundensatz: String,
     pub termine: Vec<Termin>,
-    /// Hin- und Rückfahrt zusammen, zählt wie Arbeitszeit.
-    pub fahrzeit: String,
-    /// Bezeichnung der Fahrt auf der Rechnung.
-    pub fahrt: String,
     /// Letzter Termin in der Sache: Gesamtzeit nach § 8 Abs. 2 JVEG aufrunden. `None` = noch nicht beantwortet.
     pub schluss: Option<bool>,
     /// In früheren Rechnungen zu dieser Sache schon abgerechnete Zeit.
     pub bisher: String,
     pub auslagen: Vec<Auslage>,
+}
+
+impl Auslage {
+    /// Die leere Zeile, mit der jede Rechnung beginnt.
+    pub fn leer(&self) -> bool {
+        [&self.text, &self.zeit, &self.preis].iter().all(|w| w.trim().is_empty())
+    }
+}
+
+impl Default for Auslage {
+    fn default() -> Self {
+        Self { text: String::new(), zeit: String::new(), preis: String::new(), enthalten: 7, ust: 19 }
+    }
 }
 
 impl Eingabe {
@@ -106,16 +115,10 @@ impl Eingabe {
         self.termine.windows(2).all(|t| t[0].datum.trim() == t[1].datum.trim())
     }
 
-    pub fn fahrt_text(&self) -> &str {
-        if self.fahrt.trim().is_empty() { FAHRT } else { self.fahrt.trim() }
-    }
-
     pub fn hat_zeit(&self) -> bool {
-        !self.termine.is_empty() || minuten(&self.fahrzeit) != Ok(0)
+        !self.termine.is_empty() || self.auslagen.iter().any(|a| minuten(&a.zeit) != Ok(0))
     }
 }
-
-pub const FAHRT: &str = "Fahrzeit (Hin- und Rückfahrt)";
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub struct Zeit {
@@ -128,7 +131,7 @@ pub struct Position {
     pub name: String,
     pub detail: String,
     pub menge: Decimal,
-    /// UN/ECE-Einheit: HUR Stunde, MIN Minute, KMT Kilometer, C62 Stück
+    /// UN/ECE-Einheit: HUR Stunde, MIN Minute, C62 Stück
     pub einheit: &'static str,
     pub menge_text: String,
     pub preis: Decimal,
@@ -287,10 +290,12 @@ pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
             erfasst += arbeit;
             details.push(format!("{} {}: {} Std.", datum_text(tag), t.text.trim(), zeit_text(arbeit)));
         }
-        let fahrzeit = minuten(&e.fahrzeit).map_err(|f| format!("Fahrzeit: {f}"))?;
-        if fahrzeit > 0 {
-            erfasst += fahrzeit;
-            details.push(format!("{}: {} Std.", e.fahrt_text(), zeit_text(fahrzeit)));
+        for (i, a) in e.auslagen.iter().enumerate() {
+            let zeit = minuten(&a.zeit).map_err(|f| format!("Fahrt und Auslagen, Zeile {}: {f}", i + 1))?;
+            if zeit > 0 {
+                erfasst += zeit;
+                details.push(format!("{}: {} Std.", a.text.trim(), zeit_text(zeit)));
+            }
         }
         let bisher = minuten(&e.bisher).map_err(|f| format!("Bereits abgerechnete Zeit: {f}"))?;
         let z = abrechnen(erfasst, bisher, e.rundet());
@@ -323,37 +328,30 @@ pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
     }
 
     for (i, a) in e.auslagen.iter().enumerate() {
-        let hier = |f: String| format!("Auslage {}: {f}", i + 1);
-        // Die leere Zeile, mit der jede Rechnung beginnt.
-        if a.text.trim().is_empty() && a.preis.trim().is_empty() {
+        let hier = |f: String| format!("Fahrt und Auslagen, Zeile {}: {f}", i + 1);
+        if a.leer() {
             continue;
         }
         if a.text.trim().is_empty() {
             return Err(hier("Es fehlt die Bezeichnung".into()));
         }
-        let menge = zahl(&a.menge).map_err(|f| hier(format!("Menge: {f}")))?;
-        let preis = zahl(&a.preis).map_err(|f| hier(format!("Preis: {f}")))?;
-        let einheit = if a.km { " km" } else { "" };
-        let menge_text = format!("{}{einheit}", zahl_text(menge, 0));
-        let p = if a.enthalten == 0 {
-            Position {
-                name: a.text.trim().into(), detail: String::new(), menge, menge_text,
-                einheit: if a.km { "KMT" } else { "C62" }, preis, preis_je: 1, ust: a.ust,
-                netto: cent(menge * preis),
+        if a.preis.trim().is_empty() {
+            if minuten(&a.zeit) == Ok(0) {
+                return Err(hier("Es fehlt die Dauer oder der Preis".into()));
             }
+            // Nur Zeit, etwa die Fahrt mit dem eigenen Auto: steckt schon im Honorar.
+            continue;
+        }
+        let brutto = cent(zahl(&a.preis).map_err(|f| hier(format!("Preis: {f}")))?);
+        let netto = cent(brutto * Decimal::from(100) / Decimal::from(100 + a.enthalten));
+        let detail = if a.enthalten == 0 {
+            String::new()
         } else {
-            // Als eine Position zum Nettobetrag, damit Menge × Preis auf den Cent aufgeht.
-            let brutto = cent(menge * preis);
-            let netto = cent(brutto * Decimal::from(100) / Decimal::from(100 + a.enthalten));
-            Position {
-                name: a.text.trim().into(),
-                detail: format!(
-                    "{menge_text} × {} = {} brutto, abzüglich {} enthaltener USt ({} %)",
-                    euro(preis), euro(brutto), euro(brutto - netto), a.enthalten
-                ),
-                menge: Decimal::ONE, menge_text: "1".into(), einheit: "C62", preis: netto, preis_je: 1,
-                ust: a.ust, netto,
-            }
+            format!("{} brutto, abzüglich {} enthaltener USt ({} %)", euro(brutto), euro(brutto - netto), a.enthalten)
+        };
+        let p = Position {
+            name: a.text.trim().into(), detail, menge: Decimal::ONE, menge_text: "1".into(), einheit: "C62",
+            preis: netto, preis_je: 1, ust: a.ust, netto,
         };
         if p.netto.is_zero() {
             return Err(hier("Der Betrag ist 0,00 €".into()));
@@ -619,11 +617,10 @@ pub fn beispiel() -> (Stammdaten, Eingabe) {
         },
         stundensatz: t("120,00"),
         termine: vec![termin("12.01.2027", "0:35"), termin("19.01.2027", "0:45")],
-        fahrzeit: t("0:40"), fahrt: String::new(),
         schluss: Some(true), bisher: String::new(),
         auslagen: vec![
-            Auslage { text: t("Bahnfahrt Hin- und Rückfahrt"), menge: t("1"), preis: t("53,50"), km: false, enthalten: 7, ust: 19 },
-            Auslage { text: t("Fahrtkosten PKW (§ 5 JVEG)"), menge: t("85"), preis: t("0,42"), km: true, enthalten: 0, ust: 19 },
+            Auslage { text: t("Bahnfahrt Hin- und Rückfahrt"), zeit: t("0:40"), preis: t("53,50"), enthalten: 7, ust: 19 },
+            Auslage { text: t("Parkgebühr"), zeit: String::new(), preis: t("35,70"), enthalten: 0, ust: 19 },
         ],
     };
     (s, e)
@@ -653,7 +650,7 @@ mod tests {
     fn beispielrechnung() {
         let (_, mut e) = beispiel();
         let r = berechne(&e).unwrap();
-        // 2,0 Std. × 120 = 240,00; 53,50/1,07 = 50,00; 85 × 0,42 = 35,70
+        // 2,0 Std. × 120 = 240,00; 53,50/1,07 = 50,00; Parkgebühr 35,70
         assert_eq!((r.netto, r.steuer, r.brutto), (dez("325.70"), dez("61.88"), dez("387.58")));
 
         assert!(!e.ein_tag());
@@ -661,11 +658,18 @@ mod tests {
         e.termine.truncate(1);
         assert!(e.ein_tag());
         // Leere Zeile zählt nicht, ein Betrag ohne Bezeichnung ist ein Fehler.
-        e.auslagen.push(Auslage { menge: "1".into(), enthalten: 7, ust: 19, ..Default::default() });
+        e.auslagen.push(Auslage::default());
         let mut ohne_text = e.clone();
         ohne_text.auslagen[2].preis = "5".into();
         assert!(berechne(&ohne_text).is_err());
-        e.fahrzeit = "0:20".into();
+        // Eine Zeile nur mit Zeit zählt zum Honorar und wird keine eigene Position.
+        let mut nur_zeit = e.clone();
+        (nur_zeit.auslagen[2].text, nur_zeit.auslagen[2].zeit) = ("Rückfahrt".into(), "0:10".into());
+        let r = berechne(&nur_zeit).unwrap();
+        assert_eq!((r.zeit.unwrap().erfasst, r.positionen.len()), (35 + 40 + 10, 3));
+        nur_zeit.auslagen[2].zeit.clear();
+        assert!(berechne(&nur_zeit).is_err());
+        e.auslagen[0].zeit = "0:20".into();
         e.auslagen[0].ust = 7;
         let r = berechne(&e).unwrap();
         assert_eq!((r.positionen[0].menge, r.positionen[0].einheit, r.positionen[0].netto), (dez("55"), "MIN", dez("110.00")));
@@ -694,7 +698,7 @@ mod tests {
             let mut e = vorlage.clone();
             e.nummer = nummer.into();
             e.termine.truncate(1);
-            (e.termine[0].datum, e.termine[0].arbeit, e.fahrzeit) = (tag.into(), arbeit.into(), "0:20".into());
+            (e.termine[0].datum, e.termine[0].arbeit, e.auslagen[0].zeit) = (tag.into(), arbeit.into(), "0:20".into());
             e
         };
         // Erster Termin: 55 Minuten bleiben 55 Minuten.

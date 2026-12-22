@@ -188,9 +188,8 @@ fn leere_eingabe(s: &Stammdaten) -> Eingabe {
         datum: heute(),
         stundensatz: s.stundensatz.clone(),
         termine: vec![Termin::neu(!s.ohne_jveg)],
-        fahrt: FAHRT.into(),
         // Eine leere Zeile zeigt gleich, was sich eintragen lässt.
-        auslagen: vec![Auslage { menge: "1".into(), enthalten: 7, ust: 19, ..Default::default() }],
+        auslagen: vec![Auslage::default()],
         ..Default::default()
     }
 }
@@ -917,33 +916,23 @@ impl App {
         });
 
         karte(ui, "4. Fahrt und Auslagen", |ui| {
-            let breite = (ui.available_width() - 380.0).max(200.0);
-            egui::Grid::new("fahrt").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-                let k = ["Fahrt", "Dauer hin und zurück"].map(|k| ui.label(fett(k, 16.0)).id);
-                ui.end_row();
-                feld(ui, &mut e.fahrt, FAHRT, breite, None).labelled_by(k[0]);
-                zeit_feld(ui, &mut e.fahrzeit, k[1], false);
-            });
-            ui.add_space(12.0);
-            let textbreite = (ui.available_width() - 735.0).max(100.0);
+            let textbreite = (ui.available_width() - 795.0).max(100.0);
             let mut weg = None;
             if !e.auslagen.is_empty() {
                 egui::Grid::new("auslagen").num_columns(5).spacing([16.0, 8.0]).show(ui, |ui| {
-                    let k = ["Fahrtkosten und Auslagen", "Menge", "Preis", "Umsatzsteuer"].map(|k| ui.label(fett(k, 16.0)).id);
+                    let k = ["Fahrtkosten und Auslagen", "Dauer", "Preis", "Umsatzsteuer"].map(|k| ui.label(fett(k, 16.0)).id);
                     ui.end_row();
                     for (i, a) in e.auslagen.iter_mut().enumerate() {
-                        let streng = streng && (ist_belegt(&a.text) || ist_belegt(&a.preis));
+                        let streng = streng && !a.leer();
                         let f = fehlt(streng, &a.text, None);
-                        feld(ui, &mut a.text, "z. B. Fahrkarte oder Porto", textbreite, f).labelled_by(k[0]);
-                        ui.horizontal(|ui| {
-                            let f = fehlt(streng, &a.menge, falsch(&a.menge, zahl));
-                            feld(ui, &mut a.menge, "", 60.0, f).labelled_by(k[1]);
-                            ui.label(if a.km { "km" } else { "Stück" });
-                        });
+                        feld(ui, &mut a.text, "z. B. Bahnfahrt hin und zurück", textbreite, f).labelled_by(k[0]);
+                        // Eins von beidem genügt.
+                        let streng = streng && a.preis.trim().is_empty() && minuten(&a.zeit) == Ok(0);
+                        zeit_feld(ui, &mut a.zeit, k[1], streng);
                         ui.horizontal(|ui| {
                             let f = fehlt(streng, &a.preis, falsch(&a.preis, zahl));
                             feld(ui, &mut a.preis, "0,00", 80.0, f).labelled_by(k[2]);
-                            ui.label(if a.km { "€ je km" } else { "€" });
+                            ui.label("€");
                         });
                         egui::ComboBox::from_id_salt(("steuer", i)).selected_text(steuer_text(a.enthalten, a.ust)).width(262.0).show_ui(ui, |ui| {
                             for (enthalten, ust) in [(0, 19), (7, 19), (19, 19), (0, 7), (7, 7)] {
@@ -963,24 +952,11 @@ impl App {
             if let Some(i) = weg {
                 e.auslagen.remove(i);
             }
-            let (km, satz) = if e.jveg { ("Fahrtkosten PKW (§ 5 JVEG)", "0,42") } else { ("Fahrtkosten PKW", "") };
-            ui.horizontal(|ui| {
-                for (titel, text, menge, preis, km, enthalten) in [
-                    ("+ Fahrkarte oder Taxi", "Fahrkarte", "1", "", false, 7),
-                    ("+ Kilometergeld", km, "", satz, true, 0),
-                    ("+ Sonstiges", "", "1", "", false, 0),
-                ] {
-                    if knopf(ui, titel).clicked() {
-                        // Eine noch leere Zeile füllen, statt eine weitere darunterzusetzen.
-                        e.auslagen.pop_if(|a| a.text.trim().is_empty() && a.preis.trim().is_empty());
-                        e.auslagen.push(Auslage { text: text.into(), menge: menge.into(), preis: preis.into(), km, enthalten, ust: 19 });
-                    }
-                }
-            });
-            if e.auslagen.iter().any(|a| a.enthalten > 0) {
-                ui.add_space(4.0);
-                hinweis(ui, "Bei Fahrkarten den bezahlten Preis eintragen. Die enthaltene Umsatzsteuer zieht das Programm selbst ab.");
+            if knopf(ui, "+ Weiterer Eintrag").clicked() {
+                e.auslagen.push(Auslage::default());
             }
+            ui.add_space(4.0);
+            hinweis(ui, "Die Dauer wird mit dem Stundensatz abgerechnet. Als Preis den bezahlten Betrag eintragen, etwa für die Fahrkarte. Eins von beidem genügt.");
         });
         if e.jveg && e.hat_zeit() {
             karte(ui, "5. Ist das der letzte Termin in dieser Sache?", |ui| {
@@ -1437,7 +1413,7 @@ impl App {
                 for t in [
                     "1.  Unter „Meine Daten“ einmal die eigenen Angaben eintragen.",
                     "2.  Auf „Rechnung schreiben“ den Empfänger auswählen oder neu anlegen.",
-                    "3.  Tätigkeiten mit Dauer eintragen, dann Fahrzeit und Fahrtkosten.",
+                    "3.  Tätigkeiten mit Dauer eintragen, dann Fahrten und Auslagen.",
                     "4.  Unten rechts auf „Rechnung erstellen“ klicken.",
                     "5.  Die fertige PDF-Datei verschicken. Mehr ist nicht nötig, die E-Rechnung steckt darin.",
                 ] {

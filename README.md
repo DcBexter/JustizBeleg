@@ -16,7 +16,7 @@ Unter [Releases](../../releases/latest), eine Installation ist nicht nötig:
 1. Beim ersten Start führt ein kurzer Assistent durch Anschrift, Steuernummer, IBAN, Stundensatz und Rechnungsordner. Er lässt sich überspringen, alles steht später unter **Meine Daten**.
 2. **Rechnung schreiben:** Empfänger auswählen oder neu anlegen. Unter **Empfänger** stehen alle gespeicherten.
 3. **Datum des Termins** aus dem Kalender wählen oder eintippen, dann die **Tätigkeiten** mit Dauer eintragen, auf die Minute genau.
-4. **Fahrt und Auslagen** hinzufügen: Fahrzeit, Fahrkarten, Kilometergeld, Sonstiges.
+4. **Fahrt und Auslagen** hinzufügen, jeweils mit Dauer, Preis oder beidem. Die Dauer zählt zum Honorar.
 5. Mit JVEG angeben, ob es der letzte Termin in der Sache ist.
 6. Unten steht laufend der Betrag. **Rechnung erstellen** speichert die Rechnung und bietet an, sie anzusehen.
 
