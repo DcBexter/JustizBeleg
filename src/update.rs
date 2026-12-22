@@ -1,0 +1,179 @@
+//! Updates über GitHub-Releases: suchen, prüfen und die laufende Programmdatei austauschen.
+
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// `https://github.com/<Besitzer>/<Repo>`
+pub const REPO: &str = env!("CARGO_PKG_REPOSITORY");
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+const DATEI: &str = if cfg!(windows) { "ERechnung.exe" } else { "ERechnung-linux-x86_64.tar.gz" };
+/// Höchstens alle sechs Stunden von selbst nachsehen.
+const ABSTAND: i64 = 6 * 60 * 60;
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    assets: Vec<Datei>,
+}
+
+#[derive(Deserialize)]
+struct Datei {
+    name: String,
+    browser_download_url: String,
+    /// „sha256:…“, berechnet GitHub beim Hochladen.
+    digest: Option<String>,
+}
+
+pub fn faellig(zuletzt: i64, jetzt: i64) -> bool {
+    // Liegt die letzte Suche in der Zukunft, ging die Uhr einmal falsch.
+    !(0..ABSTAND).contains(&(jetzt - zuletzt))
+}
+
+pub fn ist_neuer(version: &str, als: &str) -> bool {
+    let teile = |v: &str| -> Option<Vec<u32>> {
+        let t: Vec<u32> = v.trim_start_matches('v').split('.').map(|t| t.parse().ok()).collect::<Option<_>>()?;
+        (t.len() == 3).then_some(t)
+    };
+    matches!((teile(version), teile(als)), (Some(a), Some(b)) if a > b)
+}
+
+fn holen(url: &str, minuten: u64) -> Result<Vec<u8>, String> {
+    use ureq::tls::{RootCerts, TlsConfig};
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(!cfg!(debug_assertions))
+        .timeout_global(Some(Duration::from_secs(minuten * 60)))
+        .user_agent(concat!("ERechnung/", env!("CARGO_PKG_VERSION")))
+        // Zertifikate des Systems, sonst scheitert es hinter Virenscannern, die HTTPS mitlesen.
+        .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
+        .build()
+        .into();
+    let mut antwort = agent.get(url).call().map_err(|f| match f {
+        ureq::Error::StatusCode(404) => "Es ist noch keine Version veröffentlicht.".to_string(),
+        ureq::Error::StatusCode(403 | 429) => "GitHub nimmt gerade keine Anfragen an. Bitte später noch einmal versuchen.".into(),
+        f => format!("Keine Verbindung zu GitHub. Ist der Computer mit dem Internet verbunden? ({f})"),
+    })?;
+    antwort.body_mut().with_config().limit(200 << 20).read_to_vec().map_err(|f| format!("Der Download wurde unterbrochen: {f}"))
+}
+
+fn neuestes() -> Result<Release, String> {
+    let url = match std::env::var("ERECHNUNG_UPDATE_URL") {
+        Ok(test) if cfg!(debug_assertions) => test,
+        _ => format!("{}/releases/latest", REPO.replace("https://github.com/", "https://api.github.com/repos/")),
+    };
+    serde_json::from_slice(&holen(&url, 1)?).map_err(|f| format!("Unerwartete Antwort von GitHub: {f}"))
+}
+
+/// Liefert die Versionsnummer, falls es eine neuere gibt.
+pub fn suchen() -> Result<Option<String>, String> {
+    let r = neuestes()?;
+    Ok(ist_neuer(&r.tag_name, VERSION).then(|| r.tag_name.trim_start_matches('v').to_string()))
+}
+
+fn mit_endung(p: &Path, endung: &str) -> PathBuf {
+    let mut n = p.as_os_str().to_owned();
+    n.push(endung);
+    n.into()
+}
+
+fn pruefsumme_ok(daten: &[u8], digest: Option<&str>) -> bool {
+    let ist: String = Sha256::digest(daten).iter().map(|b| format!("{b:02x}")).collect();
+    digest.and_then(|d| d.strip_prefix("sha256:")).is_some_and(|soll| soll.eq_ignore_ascii_case(&ist))
+}
+
+/// Lädt die neueste Version, prüft sie und tauscht die Programmdatei aus. Liefert die Datei zum Neustarten.
+pub fn installieren() -> Result<PathBuf, String> {
+    let r = neuestes()?;
+    if !ist_neuer(&r.tag_name, VERSION) {
+        return Err("Es gibt keine neuere Version mehr.".into());
+    }
+    let datei = r.assets.iter().find(|a| a.name == DATEI).ok_or(format!("Version {} enthält keine Datei für dieses System.", r.tag_name))?;
+    let daten = holen(&datei.browser_download_url, 15)?;
+    if !pruefsumme_ok(&daten, datei.digest.as_deref()) {
+        return Err("Die geladene Datei ist beschädigt. Es wurde nichts verändert.".into());
+    }
+    let exe = std::env::current_exe().map_err(|f| f.to_string())?;
+    ersetzen(&exe, &daten).map_err(|f| format!("Die Programmdatei {} lässt sich nicht austauschen: {f}", exe.display()))?;
+    Ok(exe)
+}
+
+fn ersetzen(exe: &Path, daten: &[u8]) -> std::io::Result<()> {
+    let (neu, alt) = (mit_endung(exe, ".neu"), mit_endung(exe, ".alt"));
+    let ergebnis = auspacken(&neu, daten).and_then(|()| {
+        // Eine laufende Datei lässt sich unter Windows umbenennen, aber nicht überschreiben.
+        let _ = std::fs::remove_file(&alt);
+        std::fs::rename(exe, &alt)?;
+        std::fs::rename(&neu, exe).inspect_err(|_| _ = std::fs::rename(&alt, exe))
+    });
+    ergebnis.inspect_err(|_| _ = std::fs::remove_file(&neu))
+}
+
+#[cfg(windows)]
+fn auspacken(ziel: &Path, daten: &[u8]) -> std::io::Result<()> {
+    if !daten.starts_with(b"MZ") {
+        return Err(std::io::Error::other("kein Windows-Programm"));
+    }
+    std::fs::write(ziel, daten)
+}
+
+#[cfg(unix)]
+fn auspacken(ziel: &Path, daten: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let archiv = mit_endung(ziel, ".tar.gz");
+    std::fs::write(&archiv, daten)?;
+    let aus = std::process::Command::new("tar").arg("-xzOf").arg(&archiv).arg("erechnung").output();
+    let _ = std::fs::remove_file(&archiv);
+    let aus = aus?;
+    if !aus.status.success() || !aus.stdout.starts_with(b"\x7fELF") {
+        return Err(std::io::Error::other("das Archiv enthält kein Programm"));
+    }
+    std::fs::write(ziel, aus.stdout)?;
+    std::fs::set_permissions(ziel, std::fs::Permissions::from_mode(0o755))
+}
+
+/// Entfernt die vorige Programmdatei. Direkt nach dem Neustart kann sie noch kurz gesperrt sein.
+pub fn aufraeumen() {
+    let Ok(alt) = std::env::current_exe().map(|e| mit_endung(&e, ".alt")) else { return };
+    if alt.exists() {
+        std::thread::spawn(move || {
+            for _ in 0..20 {
+                if std::fs::remove_file(&alt).is_ok() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versionen_und_abstand() {
+        assert!(ist_neuer("v1.10.0", "1.9.9") && ist_neuer("2.0.0", "1.9.9"));
+        for alt in ["v1.0.0", "1.0.1", "v1.0", "abc", "", "v2.0.0-beta.1"] {
+            assert!(!ist_neuer(alt, "1.0.1"), "{alt}");
+        }
+        assert!(faellig(0, 1_800_000_000) && !faellig(1000, 1000 + ABSTAND - 1) && faellig(1000, 1000 + ABSTAND) && faellig(2000, 1000));
+    }
+
+    #[test]
+    fn nur_mit_passender_pruefsumme() {
+        let soll = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(pruefsumme_ok(b"abc", Some(soll)));
+        assert!(!pruefsumme_ok(b"abd", Some(soll)) && !pruefsumme_ok(b"abc", None) && !pruefsumme_ok(b"abc", Some("sha256:")));
+    }
+
+    #[test]
+    fn fehlschlag_laesst_das_programm_unveraendert() {
+        let exe = std::env::temp_dir().join(format!("erechnung-update-{}", std::process::id()));
+        std::fs::write(&exe, "alt").unwrap();
+        assert!(ersetzen(&exe, b"<html>").is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"alt");
+        assert!(!mit_endung(&exe, ".neu").exists());
+        std::fs::remove_file(&exe).unwrap();
+    }
+}

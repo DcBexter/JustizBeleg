@@ -1,6 +1,6 @@
 # ERechnung
 
-E-Rechnungen schreiben, ohne Buchhaltungsprogramm und ohne Abo: Termine, Zeiten und Auslagen eintragen, auf „Rechnung erstellen“ klicken, fertig.
+E-Rechnungen schreiben, ohne Buchhaltungsprogramm und ohne Abo: Tätigkeiten, Zeiten und Auslagen eintragen, auf „Rechnung erstellen“ klicken, fertig.
 
 Gedacht für alle, die **nach Zeit abrechnen**: Sachverständige, Dolmetscher, Berater, Freiberufler, Dozenten, Handwerker. Wer für Gerichte arbeitet, bekommt die Rundungsregeln des JVEG gleich dazu.
 
@@ -13,11 +13,12 @@ Unter [Releases](../../releases/latest), eine Installation ist nicht nötig:
 
 ## So geht’s
 
-1. **Meine Daten** einmal ausfüllen: Anschrift, Steuernummer, IBAN, Stundensatz. Dort steht auch, ob nach JVEG abgerechnet wird.
+1. Beim ersten Start führt ein kurzer Assistent durch Anschrift, Steuernummer, IBAN, Stundensatz und Rechnungsordner. Er lässt sich überspringen, alles steht später unter **Meine Daten**.
 2. **Rechnung schreiben:** Empfänger auswählen oder neu anlegen. Unter **Empfänger** stehen alle gespeicherten.
-3. **Termine** mit Fahrzeit und Arbeitszeit eintragen, auf die Minute genau.
-4. **Fahrtkosten und Auslagen** hinzufügen: Kilometergeld, Fahrkarten, Sonstiges.
-5. Unten steht laufend der Betrag. **Rechnung erstellen** speichert die Rechnung und bietet an, sie anzusehen.
+3. **Tätigkeiten** mit Dauer eintragen, auf die Minute genau.
+4. **Fahrt und Auslagen** hinzufügen: Fahrzeit, Fahrkarten, Kilometergeld, Sonstiges.
+5. Mit JVEG angeben, ob es der letzte Termin in der Sache ist.
+6. Unten steht laufend der Betrag. **Rechnung erstellen** speichert die Rechnung und bietet an, sie anzusehen.
 
 Die Schriftgröße lässt sich oben im Menüband ändern.
 
@@ -38,7 +39,7 @@ Es wird immer nur **eine** der beiden Dateien eingereicht. Welche und auf welche
 
 - **Umsatzsteuer:** Das Honorar hat 19 %. Bei Auslagen ist der Satz je Zeile wählbar (19 % oder 7 %), und im Preis enthaltene USt lässt sich herausrechnen, etwa die 7 % einer Fahrkarte.
 - **Zeit:** Abgerechnet wird auf die Minute genau.
-- **Mit JVEG:** Ist der letzte Termin dabei, wird die *Gesamtzeit* nach § 8 Abs. 2 JVEG gerundet: die letzte angefangene Stunde zählt bis 30 Minuten halb, darüber voll. Bei Teilrechnungen das Häkchen entfernen und in der Schlussrechnung die schon abgerechnete Zeit eintragen.
+- **Mit JVEG:** Ist der letzte Termin dabei, wird die *Gesamtzeit* nach § 8 Abs. 2 JVEG gerundet: die letzte angefangene Stunde zählt bis 30 Minuten halb, darüber voll. Kommen noch weitere Termine, bleibt es bei der genauen Zeit. Beim letzten Termin sucht das Programm die früheren Rechnungen zum selben Aktenzeichen im Rechnungsordner und rechnet deren Zeit mit ein.
 
 ## Was es nicht kann
 
@@ -48,10 +49,14 @@ Es wird immer nur **eine** der beiden Dateien eingereicht. Welche und auf welche
 
 Das Programm ersetzt keine Steuerberatung.
 
+## Updates
+
+Das Programm sucht beim Start nach einer neuen Version, höchstens alle sechs Stunden. Gibt es eine, steht oben **Update installieren**: Ein Klick lädt sie, prüft sie, tauscht die Programmdatei aus und startet neu. Eine angefangene Rechnung bleibt dabei erhalten.
+
 ## Datenschutz
 
-Alles bleibt auf dem eigenen Computer, das Programm geht nicht ins Internet. Die eigenen Angaben und die Eingaben zu jeder Rechnung liegen unter Windows in `%APPDATA%\ERechnung`, unter Linux in `~/.config/ERechnung`.
+Alle Angaben und Rechnungen bleiben auf dem eigenen Computer. Ins Internet geht das Programm nur für Updates: Dabei fragt es GitHub nach der neuesten Version und übermittelt keine Rechnungsdaten. Die Suche beim Start lässt sich unter **Über** abschalten. Die eigenen Angaben und die Eingaben zu jeder Rechnung liegen unter Windows in `%APPDATA%\ERechnung`, unter Linux in `~/.config/ERechnung`.
 
 ---
 
-Mitentwickeln: [CONTRIBUTING.md](CONTRIBUTING.md)
+Open Source unter der [MIT-Lizenz](LICENSE). Mitentwickeln: [CONTRIBUTING.md](CONTRIBUTING.md)

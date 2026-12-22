@@ -27,6 +27,12 @@ pub struct Stammdaten {
     pub gerichte: Vec<Gericht>,
     /// Schriftgröße als Faktor, 0 = noch nie geändert.
     pub zoom: f32,
+    /// Zeitpunkt der letzten Update-Suche (Unix-Sekunden) und die dabei gefundene neue Version.
+    pub update_geprueft: i64,
+    pub update_version: String,
+    pub ohne_update_suche: bool,
+    /// Die Einrichtung beim ersten Start ist durchlaufen oder übersprungen.
+    pub eingerichtet: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
@@ -39,19 +45,19 @@ pub struct Gericht {
     pub leitweg_id: String,
 }
 
+/// Eine Tätigkeit bei einem Termin.
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 pub struct Termin {
     pub datum: String,
     pub text: String,
-    pub reise: String,
     pub arbeit: String,
 }
 
 impl Termin {
     pub fn neu(jveg: bool) -> Self {
         let text = if jveg { "Gerichtstermin" } else { "Termin" };
-        Self { datum: heute(), text: text.into(), reise: String::new(), arbeit: String::new() }
+        Self { datum: heute(), text: text.into(), arbeit: String::new() }
     }
 }
 
@@ -79,8 +85,10 @@ pub struct Eingabe {
     pub gericht: Gericht,
     pub stundensatz: String,
     pub termine: Vec<Termin>,
-    /// Letzter Termin: Gesamtzeit nach § 8 Abs. 2 JVEG aufrunden.
-    pub schluss: bool,
+    /// Hin- und Rückfahrt zusammen, zählt wie Arbeitszeit.
+    pub fahrzeit: String,
+    /// Letzter Termin in der Sache: Gesamtzeit nach § 8 Abs. 2 JVEG aufrunden. `None` = noch nicht beantwortet.
+    pub schluss: Option<bool>,
     /// In früheren Rechnungen zu dieser Sache schon abgerechnete Zeit.
     pub bisher: String,
     pub auslagen: Vec<Auslage>,
@@ -88,7 +96,11 @@ pub struct Eingabe {
 
 impl Eingabe {
     pub fn rundet(&self) -> bool {
-        self.jveg && self.schluss
+        self.jveg && self.schluss == Some(true)
+    }
+
+    pub fn hat_zeit(&self) -> bool {
+        !self.termine.is_empty() || minuten(&self.fahrzeit) != Ok(0)
     }
 }
 
@@ -216,29 +228,50 @@ pub fn abrechnen(erfasst: u32, bisher: u32, schluss: bool) -> Zeit {
     Zeit { erfasst, bisher, abgerechnet }
 }
 
+/// Frühere Rechnungen zum selben Aktenzeichen mit der dort abgerechneten Zeit: Nummer und Minuten.
+pub fn fruehere<'a>(alle: impl Iterator<Item = &'a Eingabe>, e: &Eingabe) -> Vec<(String, u32)> {
+    let az = |e: &Eingabe| e.aktenzeichen.split_whitespace().collect::<String>().to_lowercase();
+    let bis = |e: &Eingabe| e.termine.iter().filter_map(|t| datum(&t.datum).ok()).max();
+    let (gesucht, ende) = (az(e), bis(e));
+    if gesucht.is_empty() {
+        return vec![];
+    }
+    let mut treffer: Vec<_> = alle
+        .filter(|x| az(x) == gesucht && x.nummer.trim() != e.nummer.trim() && (ende.is_none() || bis(x) <= ende))
+        .filter_map(|x| Some((x.nummer.trim().to_string(), berechne(x).ok()?.zeit?.abgerechnet)))
+        .collect();
+    treffer.sort();
+    treffer
+}
+
 pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
     let rdatum = datum(&e.datum).map_err(|f| format!("Rechnungsdatum: {f}"))?;
     let mut positionen = vec![];
     let mut zeit = None;
     let mut tage = vec![];
 
-    if !e.termine.is_empty() {
+    if e.hat_zeit() {
         let satz = zahl(&e.stundensatz).map_err(|f| format!("Stundensatz: {f}"))?;
         let mut erfasst = 0;
         let mut details = vec![];
         for (i, t) in e.termine.iter().enumerate() {
-            let hier = |f| format!("Termin {}: {f}", i + 1);
+            let hier = |f| format!("Tätigkeit {}: {f}", i + 1);
             let tag = datum(&t.datum).map_err(hier)?;
-            let (reise, arbeit) = (minuten(&t.reise).map_err(hier)?, minuten(&t.arbeit).map_err(hier)?);
-            if reise + arbeit == 0 {
+            if t.text.trim().is_empty() {
+                return Err(hier("Es fehlt die Beschreibung".into()));
+            }
+            let arbeit = minuten(&t.arbeit).map_err(hier)?;
+            if arbeit == 0 {
                 return Err(hier("Es fehlt noch die Zeit".into()));
             }
             tage.push(tag);
-            erfasst += reise + arbeit;
-            details.push(format!(
-                "{} {}: Fahrzeit {}, Arbeitszeit {}",
-                datum_text(tag), t.text.trim(), zeit_text(reise), zeit_text(arbeit)
-            ));
+            erfasst += arbeit;
+            details.push(format!("{} {}: {} Std.", datum_text(tag), t.text.trim(), zeit_text(arbeit)));
+        }
+        let fahrzeit = minuten(&e.fahrzeit).map_err(|f| format!("Fahrzeit: {f}"))?;
+        if fahrzeit > 0 {
+            erfasst += fahrzeit;
+            details.push(format!("Fahrzeit: {} Std.", zeit_text(fahrzeit)));
         }
         let bisher = minuten(&e.bisher).map_err(|f| format!("Bereits abgerechnete Zeit: {f}"))?;
         let z = abrechnen(erfasst, bisher, e.rundet());
@@ -305,7 +338,7 @@ pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
         positionen.push(p);
     }
     if positionen.is_empty() {
-        return Err("Bitte mindestens einen Termin oder eine Auslage eintragen".into());
+        return Err("Bitte mindestens eine Tätigkeit oder eine Auslage eintragen".into());
     }
 
     let mut basen: BTreeMap<u32, Decimal> = BTreeMap::new();
@@ -367,6 +400,9 @@ pub fn maengel(s: &Stammdaten, e: &Eingabe) -> Vec<String> {
     }
     if [&g.name, &g.strasse, &g.plz, &g.ort].iter().any(|w| w.trim().is_empty()) {
         m.push("Bitte einen Empfänger mit vollständiger Anschrift auswählen".into());
+    }
+    if e.jveg && e.schluss.is_none() && e.hat_zeit() {
+        m.push("Bitte auswählen, ob es der letzte Termin in dieser Sache ist".into());
     }
     if e.jveg && e.aktenzeichen.trim().is_empty() {
         m.push("Aktenzeichen fehlt".into());
@@ -532,8 +568,8 @@ pub fn beispiel() -> (Stammdaten, Eingabe) {
         iban: t("DE02 1203 0000 0000 2020 51"), stundensatz: t("120,00"), zahlungsziel: t("30"),
         ..Default::default()
     };
-    let termin = |datum: &str, reise: &str, arbeit: &str| Termin {
-        datum: t(datum), text: t("Gerichtstermin"), reise: t(reise), arbeit: t(arbeit),
+    let termin = |datum: &str, arbeit: &str| Termin {
+        datum: t(datum), text: t("Gerichtstermin"), arbeit: t(arbeit),
     };
     let e = Eingabe {
         jveg: true,
@@ -543,8 +579,9 @@ pub fn beispiel() -> (Stammdaten, Eingabe) {
             ort: t("Musterstädt"), leitweg_id: t("04011000-1234512345-06"),
         },
         stundensatz: t("120,00"),
-        termine: vec![termin("12.01.2027", "0:20", "0:35"), termin("19.01.2027", "0:20", "0:45")],
-        schluss: true, bisher: String::new(),
+        termine: vec![termin("12.01.2027", "0:35"), termin("19.01.2027", "0:45")],
+        fahrzeit: t("0:40"),
+        schluss: Some(true), bisher: String::new(),
         auslagen: vec![
             Auslage { text: t("Bahnfahrt Hin- und Rückfahrt"), menge: t("1"), preis: t("53,50"), km: false, enthalten: 7, ust: 19 },
             Auslage { text: t("Fahrtkosten PKW (§ 5 JVEG)"), menge: t("85"), preis: t("0,42"), km: true, enthalten: 0, ust: 19 },
@@ -580,8 +617,9 @@ mod tests {
         // 2,0 Std. × 120 = 240,00; 53,50/1,07 = 50,00; 85 × 0,42 = 35,70
         assert_eq!((r.netto, r.steuer, r.brutto), (dez("325.70"), dez("61.88"), dez("387.58")));
 
-        e.schluss = false;
+        e.schluss = Some(false);
         e.termine.truncate(1);
+        e.fahrzeit = "0:20".into();
         e.auslagen[0].ust = 7;
         let r = berechne(&e).unwrap();
         assert_eq!((r.positionen[0].menge, r.positionen[0].einheit, r.positionen[0].netto), (dez("55"), "MIN", dez("110.00")));
@@ -601,6 +639,37 @@ mod tests {
         assert_eq!(r.zeit.unwrap().abgerechnet, 95);
         let x = xml(&s, &e, &r);
         assert!(!x.contains("JVEG, Akten") && !x.contains("§ 8") && !x.contains("§ 9") && !x.contains("BuyerOrder"));
+    }
+
+    #[test]
+    fn eine_rechnung_je_termin() {
+        let (s, vorlage) = beispiel();
+        let rechnung = |nummer: &str, tag: &str, arbeit: &str| {
+            let mut e = vorlage.clone();
+            e.nummer = nummer.into();
+            e.termine.truncate(1);
+            (e.termine[0].datum, e.termine[0].arbeit, e.fahrzeit) = (tag.into(), arbeit.into(), "0:20".into());
+            e
+        };
+        // Erster Termin: 55 Minuten bleiben 55 Minuten.
+        let mut erste = rechnung("2027-001", "12.01.2027", "0:35");
+        erste.schluss = None;
+        assert_eq!(maengel(&s, &erste).len(), 1);
+        erste.schluss = Some(false);
+        assert_eq!(berechne(&erste).unwrap().zeit.unwrap().abgerechnet, 55);
+        // Letzter Termin: 0:55 + 0:40 = 1:35, gerundet 2:00, davon sind 0:55 schon abgerechnet.
+        let mut letzte = rechnung("2027-003", "19.01.2027", "0:20");
+        letzte.aktenzeichen = letzte.aktenzeichen.to_lowercase().replace(' ', "  ");
+        let mut fremd = rechnung("2027-002", "13.01.2027", "3:00");
+        fremd.aktenzeichen = "9 O 1/26".into();
+        let spaeter = rechnung("2027-004", "20.02.2027", "1:00");
+        let alle = [erste.clone(), fremd, letzte.clone(), spaeter];
+        assert_eq!(fruehere(alle.iter(), &letzte), [("2027-001".to_string(), 55)]);
+        assert!(fruehere(alle.iter(), &erste).is_empty());
+        letzte.bisher = "0:55".into();
+        assert_eq!(berechne(&letzte).unwrap().zeit.unwrap().abgerechnet, 65);
+        letzte.aktenzeichen.clear();
+        assert!(fruehere(alle.iter(), &letzte).is_empty());
     }
 
     #[test]

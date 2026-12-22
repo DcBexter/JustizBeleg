@@ -7,6 +7,7 @@ Rust-Programm mit [egui](https://github.com/emilk/egui) als Oberfläche.
 | `src/rechnung.rs` | Eingaben prüfen, rechnen, XML nach EN 16931 (Syntax CII) |
 | `src/pdf.rs` | sichtbare Rechnung als PDF/A-3b mit eingebettetem XML |
 | `src/oberflaeche.rs` | Fenster und gespeicherte Daten |
+| `src/update.rs` | Updates suchen, prüfen und installieren (Namen der Dateien wie in `release.yml`) |
 
 ```
 cargo test

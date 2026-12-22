@@ -3,6 +3,7 @@
 mod oberflaeche;
 mod pdf;
 mod rechnung;
+mod update;
 
 use rechnung::*;
 use std::path::{Path, PathBuf};
@@ -55,8 +56,9 @@ fn selftest(ordner: &Path) -> Result<(), String> {
 
     let mut teil = schluss.clone();
     teil.nummer = "2027-002-teil".into();
-    teil.schluss = false;
+    teil.schluss = Some(false);
     teil.termine.truncate(1);
+    teil.fahrzeit = "0:20".into();
     teil.auslagen[0].ust = 7;
     speichern(ordner, &s, &teil, false)?;
 
