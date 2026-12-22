@@ -265,6 +265,95 @@ pub fn fruehere<'a>(alle: impl Iterator<Item = &'a Eingabe>, e: &Eingabe) -> Vec
     treffer
 }
 
+/// Alle Tätigkeiten und Fahrzeiten zusammen als eine Position. Die Tage der Termine kommen nach `tage`.
+fn honorar(e: &Eingabe, tage: &mut Vec<NaiveDate>) -> Result<(Position, Zeit), String> {
+    let satz = zahl(&e.stundensatz).map_err(|f| format!("Stundensatz: {f}"))?;
+    let mut erfasst = 0;
+    let mut details = vec![];
+    for (i, t) in e.termine.iter().enumerate() {
+        let hier = |f| format!("Tätigkeit {}: {f}", i + 1);
+        let tag = datum(&t.datum).map_err(|f| format!("Datum des Termins: {f}"))?;
+        if t.text.trim().is_empty() {
+            return Err(hier("Es fehlt die Beschreibung".into()));
+        }
+        let arbeit = minuten(&t.arbeit).map_err(hier)?;
+        if arbeit == 0 {
+            return Err(hier("Es fehlt noch die Zeit".into()));
+        }
+        tage.push(tag);
+        erfasst += arbeit;
+        details.push(format!("{} {}: {} Std.", datum_text(tag), t.text.trim(), zeit_text(arbeit)));
+    }
+    for (i, a) in e.auslagen.iter().enumerate() {
+        let zeit = minuten(&a.zeit).map_err(|f| format!("Fahrt und Auslagen, Zeile {}: {f}", i + 1))?;
+        if zeit > 0 {
+            erfasst += zeit;
+            details.push(format!("{}: {} Std.", a.text.trim(), zeit_text(zeit)));
+        }
+    }
+    let bisher = minuten(&e.bisher).map_err(|f| format!("Bereits abgerechnete Zeit: {f}"))?;
+    let z = abrechnen(erfasst, bisher, e.rundet());
+    details.push(format!("Zeitaufwand gesamt {} Std.", zeit_text(erfasst)));
+    if e.rundet() {
+        if bisher > 0 {
+            details.push(format!("bereits abgerechnet {} Std.", zeit_text(bisher)));
+        }
+        details.push(format!("abgerechnet nach § 8 Abs. 2 JVEG {} Std.", zeit_text(z.abgerechnet)));
+    }
+    // Glatte halbe Stunden als Stunden, sonst minutengenau: 55/60 Std. wäre nicht exakt darstellbar.
+    let min = Decimal::from(z.abgerechnet);
+    let glatt = z.abgerechnet.is_multiple_of(30);
+    let position = Position {
+        name: if e.jveg { "Honorar nach Zeitaufwand (§ 9 JVEG)" } else { "Honorar nach Zeitaufwand" }.into(),
+        detail: details.join("; "),
+        menge: if glatt { min / Decimal::from(60) } else { min },
+        einheit: if glatt { "HUR" } else { "MIN" },
+        menge_text: format!("{} Std.", zeit_text(z.abgerechnet)),
+        preis: satz,
+        preis_je: if glatt { 1 } else { 60 },
+        ust: 19,
+        netto: cent(min * satz / Decimal::from(60)),
+    };
+    // Mit z.abgerechnet == 0 (alles schon in Vorrechnungen enthalten) bliebe eine leere Position.
+    if z.abgerechnet == 0 {
+        return Err("Es bleibt keine abzurechnende Zeit übrig".into());
+    }
+    Ok((position, z))
+}
+
+/// Position aus einer Zeile bei „Fahrt und Auslagen“, falls dort ein Preis steht.
+fn auslage(i: usize, a: &Auslage) -> Result<Option<Position>, String> {
+    let hier = |f: String| format!("Fahrt und Auslagen, Zeile {}: {f}", i + 1);
+    if a.leer() {
+        return Ok(None);
+    }
+    if a.text.trim().is_empty() {
+        return Err(hier("Es fehlt die Bezeichnung".into()));
+    }
+    if a.preis.trim().is_empty() {
+        if minuten(&a.zeit) == Ok(0) {
+            return Err(hier("Es fehlt die Dauer oder der Preis".into()));
+        }
+        // Nur Zeit, etwa die Fahrt mit dem eigenen Auto: steckt schon im Honorar.
+        return Ok(None);
+    }
+    let brutto = cent(zahl(&a.preis).map_err(|f| hier(format!("Preis: {f}")))?);
+    let netto = cent(brutto * Decimal::from(100) / Decimal::from(100 + a.enthalten));
+    let detail = if a.enthalten == 0 {
+        String::new()
+    } else {
+        format!("{} brutto, abzüglich {} enthaltener USt ({} %)", euro(brutto), euro(brutto - netto), a.enthalten)
+    };
+    let p = Position {
+        name: a.text.trim().into(), detail, menge: Decimal::ONE, menge_text: "1".into(), einheit: "C62",
+        preis: netto, preis_je: 1, ust: a.ust, netto,
+    };
+    if p.netto.is_zero() {
+        return Err(hier("Der Betrag ist 0,00 €".into()));
+    }
+    Ok(Some(p))
+}
+
 pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
     let rdatum = datum(&e.datum).map_err(|f| format!("Rechnungsdatum: {f}"))?;
     let mut positionen = vec![];
@@ -272,90 +361,12 @@ pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
     let mut tage = vec![];
 
     if e.hat_zeit() {
-        let satz = zahl(&e.stundensatz).map_err(|f| format!("Stundensatz: {f}"))?;
-        let mut erfasst = 0;
-        let mut details = vec![];
-        for (i, t) in e.termine.iter().enumerate() {
-            let hier = |f| format!("Tätigkeit {}: {f}", i + 1);
-            let tag = datum(&t.datum).map_err(|f| format!("Datum des Termins: {f}"))?;
-            if t.text.trim().is_empty() {
-                return Err(hier("Es fehlt die Beschreibung".into()));
-            }
-            let arbeit = minuten(&t.arbeit).map_err(hier)?;
-            if arbeit == 0 {
-                return Err(hier("Es fehlt noch die Zeit".into()));
-            }
-            tage.push(tag);
-            erfasst += arbeit;
-            details.push(format!("{} {}: {} Std.", datum_text(tag), t.text.trim(), zeit_text(arbeit)));
-        }
-        for (i, a) in e.auslagen.iter().enumerate() {
-            let zeit = minuten(&a.zeit).map_err(|f| format!("Fahrt und Auslagen, Zeile {}: {f}", i + 1))?;
-            if zeit > 0 {
-                erfasst += zeit;
-                details.push(format!("{}: {} Std.", a.text.trim(), zeit_text(zeit)));
-            }
-        }
-        let bisher = minuten(&e.bisher).map_err(|f| format!("Bereits abgerechnete Zeit: {f}"))?;
-        let z = abrechnen(erfasst, bisher, e.rundet());
-        details.push(format!("Zeitaufwand gesamt {} Std.", zeit_text(erfasst)));
-        if e.rundet() {
-            if bisher > 0 {
-                details.push(format!("bereits abgerechnet {} Std.", zeit_text(bisher)));
-            }
-            details.push(format!("abgerechnet nach § 8 Abs. 2 JVEG {} Std.", zeit_text(z.abgerechnet)));
-        }
-        // Glatte halbe Stunden als Stunden, sonst minutengenau: 55/60 Std. wäre nicht exakt darstellbar.
-        let min = Decimal::from(z.abgerechnet);
-        let glatt = z.abgerechnet.is_multiple_of(30);
-        positionen.push(Position {
-            name: if e.jveg { "Honorar nach Zeitaufwand (§ 9 JVEG)" } else { "Honorar nach Zeitaufwand" }.into(),
-            detail: details.join("; "),
-            menge: if glatt { min / Decimal::from(60) } else { min },
-            einheit: if glatt { "HUR" } else { "MIN" },
-            menge_text: format!("{} Std.", zeit_text(z.abgerechnet)),
-            preis: satz,
-            preis_je: if glatt { 1 } else { 60 },
-            ust: 19,
-            netto: cent(min * satz / Decimal::from(60)),
-        });
-        // Mit z.abgerechnet == 0 (alles schon in Vorrechnungen enthalten) bliebe eine leere Position.
-        if z.abgerechnet == 0 {
-            return Err("Es bleibt keine abzurechnende Zeit übrig".into());
-        }
+        let (position, z) = honorar(e, &mut tage)?;
+        positionen.push(position);
         zeit = Some(z);
     }
-
     for (i, a) in e.auslagen.iter().enumerate() {
-        let hier = |f: String| format!("Fahrt und Auslagen, Zeile {}: {f}", i + 1);
-        if a.leer() {
-            continue;
-        }
-        if a.text.trim().is_empty() {
-            return Err(hier("Es fehlt die Bezeichnung".into()));
-        }
-        if a.preis.trim().is_empty() {
-            if minuten(&a.zeit) == Ok(0) {
-                return Err(hier("Es fehlt die Dauer oder der Preis".into()));
-            }
-            // Nur Zeit, etwa die Fahrt mit dem eigenen Auto: steckt schon im Honorar.
-            continue;
-        }
-        let brutto = cent(zahl(&a.preis).map_err(|f| hier(format!("Preis: {f}")))?);
-        let netto = cent(brutto * Decimal::from(100) / Decimal::from(100 + a.enthalten));
-        let detail = if a.enthalten == 0 {
-            String::new()
-        } else {
-            format!("{} brutto, abzüglich {} enthaltener USt ({} %)", euro(brutto), euro(brutto - netto), a.enthalten)
-        };
-        let p = Position {
-            name: a.text.trim().into(), detail, menge: Decimal::ONE, menge_text: "1".into(), einheit: "C62",
-            preis: netto, preis_je: 1, ust: a.ust, netto,
-        };
-        if p.netto.is_zero() {
-            return Err(hier("Der Betrag ist 0,00 €".into()));
-        }
-        positionen.push(p);
+        positionen.extend(auslage(i, a)?);
     }
     if positionen.is_empty() {
         return Err("Bitte mindestens eine Tätigkeit oder eine Auslage eintragen".into());
@@ -411,7 +422,7 @@ pub fn mail_ok(s: &str) -> bool {
 }
 
 pub fn telefon_ok(s: &str) -> bool {
-    s.chars().filter(|c| c.is_ascii_digit()).count() >= 3
+    s.chars().filter(char::is_ascii_digit).count() >= 3
 }
 
 /// Alles, was außer den Beträgen für eine gültige E-Rechnung fehlt oder falsch ist.

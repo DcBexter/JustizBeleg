@@ -7,7 +7,7 @@ mod rechnung;
 mod taskleiste;
 mod update;
 
-use rechnung::*;
+use rechnung::{Eingabe, Stammdaten, beispiel, berechne, ist_xrechnung, maengel, xml};
 use std::path::{Path, PathBuf};
 
 /// Dateiname ohne Endung, z. B. `Rechnung_2027-001`.
