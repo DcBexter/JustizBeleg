@@ -1,12 +1,12 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Einmal im Monat ein gesammelter PR mit allen Updates, der bei grünem Build automatisch gemergt wird. Lockfile-Pflege ist in Renovate immer ein eigener PR. Sicherheitslücken warten nicht auf den Termin.",
   "extends": [
     "config:recommended",
     "group:all",
     "helpers:pinGitHubActionDigests",
     "customManagers:githubActionsVersions"
   ],
+  "dependencyDashboard": false,
   "timezone": "Europe/Berlin",
   "schedule": ["* * 1-3 * *"],
   "automerge": true,
