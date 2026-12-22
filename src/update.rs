@@ -15,7 +15,19 @@ const ABSTAND: i64 = 6 * 60 * 60;
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    #[serde(default)]
+    published_at: String,
     assets: Vec<Datei>,
+}
+
+impl Release {
+    fn version(&self) -> String {
+        self.tag_name.trim_start_matches('v').into()
+    }
+
+    fn datei(&self) -> Option<&Datei> {
+        self.assets.iter().find(|a| a.name == DATEI)
+    }
 }
 
 #[derive(Deserialize)]
@@ -57,15 +69,22 @@ fn holen(url: &str, minuten: u64) -> Result<Vec<u8>, String> {
     antwort.body_mut().with_config().limit(200 << 20).read_to_vec().map_err(|f| format!("Der Download wurde unterbrochen: {f}"))
 }
 
-fn neuestes() -> Result<Release, String> {
-    let url = format!("{}/releases/latest", REPO.replace("https://github.com/", "https://api.github.com/repos/"));
+fn github<T: serde::de::DeserializeOwned>(was: &str) -> Result<T, String> {
+    let url = format!("{}/{was}", REPO.replace("https://github.com/", "https://api.github.com/repos/"));
     serde_json::from_slice(&holen(&url, 1)?).map_err(|f| format!("Unerwartete Antwort von GitHub: {f}"))
 }
 
 /// Liefert die Versionsnummer, falls es eine neuere gibt.
 pub fn suchen() -> Result<Option<String>, String> {
-    let r = neuestes()?;
-    Ok(ist_neuer(&r.tag_name, VERSION).then(|| r.tag_name.trim_start_matches('v').to_string()))
+    let r: Release = github("releases/latest")?;
+    Ok(ist_neuer(&r.tag_name, VERSION).then(|| r.version()))
+}
+
+/// Alle Versionen für dieses System mit Datum, die neueste zuerst.
+pub fn versionen() -> Result<Vec<(String, String)>, String> {
+    let alle: Vec<Release> = github("releases?per_page=100")?;
+    let tag = |r: &Release| chrono::DateTime::parse_from_rfc3339(&r.published_at).map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_default();
+    Ok(alle.iter().filter(|r| r.datei().is_some()).map(|r| (r.version(), tag(r))).collect())
 }
 
 fn mit_endung(p: &Path, endung: &str) -> PathBuf {
@@ -79,13 +98,10 @@ fn pruefsumme_ok(daten: &[u8], digest: Option<&str>) -> bool {
     digest.and_then(|d| d.strip_prefix("sha256:")).is_some_and(|soll| soll.eq_ignore_ascii_case(&ist))
 }
 
-/// Lädt die neueste Version, prüft sie und tauscht die Programmdatei aus. Liefert die Datei zum Neustarten.
-pub fn installieren() -> Result<PathBuf, String> {
-    let r = neuestes()?;
-    if !ist_neuer(&r.tag_name, VERSION) {
-        return Err("Es gibt keine neuere Version mehr.".into());
-    }
-    let datei = r.assets.iter().find(|a| a.name == DATEI).ok_or(format!("Version {} enthält keine Datei für dieses System.", r.tag_name))?;
+/// Lädt die Version, prüft sie und tauscht die Programmdatei aus. Liefert die Datei zum Neustarten.
+pub fn installieren(version: &str) -> Result<PathBuf, String> {
+    let r: Release = github(&format!("releases/tags/v{version}"))?;
+    let datei = r.datei().ok_or(format!("Version {version} enthält keine Datei für dieses System."))?;
     let daten = holen(&datei.browser_download_url, 15)?;
     if !pruefsumme_ok(&daten, datei.digest.as_deref()) {
         return Err("Die geladene Datei ist beschädigt. Es wurde nichts verändert.".into());
@@ -98,6 +114,9 @@ pub fn installieren() -> Result<PathBuf, String> {
 fn ersetzen(exe: &Path, daten: &[u8]) -> std::io::Result<()> {
     let (neu, alt) = (mit_endung(exe, ".neu"), mit_endung(exe, ".alt"));
     let ergebnis = auspacken(&neu, daten).and_then(|()| {
+        // Dieselben Rechte wie bisher, unter Linux gehört dazu das Ausführen.
+        #[cfg(unix)]
+        std::fs::set_permissions(&neu, std::fs::metadata(exe)?.permissions())?;
         // Eine laufende Datei lässt sich unter Windows umbenennen, aber nicht überschreiben.
         let _ = std::fs::remove_file(&alt);
         std::fs::rename(exe, &alt)?;
@@ -116,7 +135,6 @@ fn auspacken(ziel: &Path, daten: &[u8]) -> std::io::Result<()> {
 
 #[cfg(unix)]
 fn auspacken(ziel: &Path, daten: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let archiv = mit_endung(ziel, ".tar.gz");
     std::fs::write(&archiv, daten)?;
     let aus = std::process::Command::new("tar").arg("-xzOf").arg(&archiv).arg("justizbeleg").output();
@@ -125,8 +143,7 @@ fn auspacken(ziel: &Path, daten: &[u8]) -> std::io::Result<()> {
     if !aus.status.success() || !aus.stdout.starts_with(b"\x7fELF") {
         return Err(std::io::Error::other("das Archiv enthält kein Programm"));
     }
-    std::fs::write(ziel, aus.stdout)?;
-    std::fs::set_permissions(ziel, std::fs::Permissions::from_mode(0o755))
+    std::fs::write(ziel, aus.stdout)
 }
 
 /// Entfernt die vorige Programmdatei. Direkt nach dem Neustart kann sie noch kurz gesperrt sein.
@@ -172,5 +189,22 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"alt");
         assert!(!mit_endung(&exe, ".neu").exists());
         std::fs::remove_file(&exe).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn austausch_behaelt_die_rechte() {
+        use std::os::unix::fs::PermissionsExt;
+        let ordner = std::env::temp_dir().join(format!("justizbeleg-austausch-{}", std::process::id()));
+        std::fs::create_dir_all(&ordner).unwrap();
+        let exe = ordner.join("justizbeleg");
+        std::fs::write(&exe, b"\x7fELF neu").unwrap();
+        let archiv = std::process::Command::new("tar").arg("-czC").arg(&ordner).arg("justizbeleg").output().unwrap().stdout;
+        std::fs::write(&exe, "alt").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        ersetzen(&exe, &archiv).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF neu");
+        assert_eq!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777, 0o700);
+        std::fs::remove_dir_all(&ordner).unwrap();
     }
 }

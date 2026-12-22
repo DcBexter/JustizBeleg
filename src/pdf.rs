@@ -1,6 +1,6 @@
 //! Sichtbare Rechnung als PDF/A-3 mit eingebettetem XML (ZUGFeRD).
 
-use crate::rechnung::*;
+use crate::rechnung::{Eingabe, Rechnung, Stammdaten, Zeit, datum, datum_text, euro, faellig, ist_xrechnung, minuten, xml, zeit_text};
 use chrono::{Datelike, Local, Timelike};
 use krilla::color::rgb;
 use krilla::configure::{Archival, ConfigurationBuilder};
@@ -115,11 +115,9 @@ fn zeiten_kopf(b: &mut Blatt, ein_tag: bool) {
     b.y += 14.0;
 }
 
-pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String> {
-    let face = |d| rustybuzz::Face::from_slice(d, 0).ok_or("Schrift defekt");
-    let mut b = Blatt { fonts: [face(NORMAL)?, face(FETT)?], seiten: vec![vec![]], y: 60.0 };
+/// Absender, Anschrift, Rechnungsdaten und Überschrift.
+fn kopf(b: &mut Blatt, s: &Stammdaten, e: &Eingabe, r: &Rechnung) {
     let g = &e.gericht;
-
     // Absender
     b.text(LINKS, 14.0, true, s.name.trim());
     b.y += 14.0;
@@ -180,72 +178,73 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
         }
     }
     b.y += 15.0;
+}
 
-    // Zeitaufstellung
-    if let Some(z) = r.zeit {
-        // Ein gemeinsames Datum steht in der Überschrift statt in jeder Zeile.
-        let ein_tag = e.ein_tag();
-        let links = if ein_tag { LINKS } else { 125.0 };
-        let titel = match e.termine.first() {
-            Some(t) if ein_tag => format!("Termin am {}", datum_text(datum(&t.datum)?)),
-            _ => "Tätigkeiten und Zeitaufwand".into(),
-        };
-        b.text(LINKS, 11.0, true, &titel);
-        b.y += 18.0;
-        zeiten_kopf(&mut b, ein_tag);
-        let mut zeiten = vec![];
-        for t in &e.termine {
-            zeiten.push((datum_text(datum(&t.datum)?), &t.text, minuten(&t.arbeit)?));
-        }
-        for a in &e.auslagen {
-            zeiten.push((String::new(), &a.text, minuten(&a.zeit)?));
-        }
-        for (tag, text, zeit) in zeiten.into_iter().filter(|z| z.2 > 0) {
-            let zeilen = b.umbruch(text, 9.0, false, 340.0);
-            if b.platz(zeilen.len() as f32 * 12.0) {
-                zeiten_kopf(&mut b, ein_tag);
-            }
-            if !ein_tag {
-                b.text(LINKS, 9.0, false, &tag);
-            }
-            b.rechts(RECHTS, 9.0, false, &zeit_text(zeit));
-            for zeile in zeilen {
-                b.text(links, 9.0, false, &zeile);
-                b.y += 12.0;
-            }
-            b.y += 2.0;
-        }
-        b.platz(60.0);
-        b.y -= 6.0;
-        b.linie();
-        b.y += 14.0;
-        let mut summen = vec![("Zeitaufwand gesamt", z.erfasst)];
-        if e.rundet() {
-            if z.bisher > 0 {
-                summen.push(("Bereits in früheren Rechnungen abgerechnet", z.bisher));
-            }
-            summen.push(("Abgerechnet, letzte Stunde gerundet nach § 8 Abs. 2 JVEG", z.abgerechnet));
-        }
-        let letzte = summen.len() - 1;
-        for (i, (k, v)) in summen.into_iter().enumerate() {
-            b.text(LINKS, 9.0, i == letzte, k);
-            b.rechts(RECHTS, 9.0, i == letzte, &zeit_text(v));
-            b.y += 13.0;
-        }
-        b.y += 20.0;
+fn zeitaufstellung(b: &mut Blatt, e: &Eingabe, z: Zeit) -> Result<(), String> {
+    // Ein gemeinsames Datum steht in der Überschrift statt in jeder Zeile.
+    let ein_tag = e.ein_tag();
+    let links = if ein_tag { LINKS } else { 125.0 };
+    let titel = match e.termine.first() {
+        Some(t) if ein_tag => format!("Termin am {}", datum_text(datum(&t.datum)?)),
+        _ => "Tätigkeiten und Zeitaufwand".into(),
+    };
+    b.text(LINKS, 11.0, true, &titel);
+    b.y += 18.0;
+    zeiten_kopf(b, ein_tag);
+    let mut zeiten = vec![];
+    for t in &e.termine {
+        zeiten.push((datum_text(datum(&t.datum)?), &t.text, minuten(&t.arbeit)?));
     }
+    for a in &e.auslagen {
+        zeiten.push((String::new(), &a.text, minuten(&a.zeit)?));
+    }
+    for (tag, text, zeit) in zeiten.into_iter().filter(|z| z.2 > 0) {
+        let zeilen = b.umbruch(text, 9.0, false, 340.0);
+        if b.platz(zeilen.len() as f32 * 12.0) {
+            zeiten_kopf(b, ein_tag);
+        }
+        if !ein_tag {
+            b.text(LINKS, 9.0, false, &tag);
+        }
+        b.rechts(RECHTS, 9.0, false, &zeit_text(zeit));
+        for zeile in zeilen {
+            b.text(links, 9.0, false, &zeile);
+            b.y += 12.0;
+        }
+        b.y += 2.0;
+    }
+    b.platz(60.0);
+    b.y -= 6.0;
+    b.linie();
+    b.y += 14.0;
+    let mut summen = vec![("Zeitaufwand gesamt", z.erfasst)];
+    if e.rundet() {
+        if z.bisher > 0 {
+            summen.push(("Bereits in früheren Rechnungen abgerechnet", z.bisher));
+        }
+        summen.push(("Abgerechnet, letzte Stunde gerundet nach § 8 Abs. 2 JVEG", z.abgerechnet));
+    }
+    let letzte = summen.len() - 1;
+    for (i, (k, v)) in summen.into_iter().enumerate() {
+        b.text(LINKS, 9.0, i == letzte, k);
+        b.rechts(RECHTS, 9.0, i == letzte, &zeit_text(v));
+        b.y += 13.0;
+    }
+    b.y += 20.0;
+    Ok(())
+}
 
-    // Positionen
+fn posten(b: &mut Blatt, r: &Rechnung) {
     b.platz(70.0);
     b.text(LINKS, 11.0, true, "Honorar, Fahrtkosten und Auslagen");
     b.y += 18.0;
-    posten_kopf(&mut b);
+    posten_kopf(b);
     for p in &r.positionen {
         let name = b.umbruch(&p.name, 9.0, false, 230.0);
         // Die Termine stehen schon in der Zeitaufstellung.
         let detail = if p.detail.is_empty() || matches!(p.einheit, "HUR" | "MIN") { vec![] } else { b.umbruch(&p.detail, 7.5, false, 230.0) };
         if b.platz(name.len() as f32 * 12.0 + detail.len() as f32 * 10.0) {
-            posten_kopf(&mut b);
+            posten_kopf(b);
         }
         b.rechts(355.0, 9.0, false, &p.menge_text);
         b.rechts(430.0, 9.0, false, &euro(p.preis));
@@ -262,7 +261,9 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
         }
         b.y += 4.0;
     }
+}
 
+fn summen(b: &mut Blatt, s: &Stammdaten, r: &Rechnung) {
     // Summen und Zahlung bleiben zusammen auf einer Seite.
     b.platz(110.0 + 14.0 * r.steuern.len() as f32);
     b.y -= 6.0;
@@ -282,7 +283,17 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
     b.text(LINKS, 9.0, false, &format!("Bitte überweisen Sie den Betrag bis zum {} unter Angabe der Rechnungsnummer auf folgendes Konto:", datum_text(faellig(s, r))));
     b.y += 14.0;
     b.text(LINKS, 9.0, true, &format!("{} · IBAN {}", s.name.trim(), iban_text(&s.iban)));
+}
 
+pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String> {
+    let face = |d| rustybuzz::Face::from_slice(d, 0).ok_or("Schrift defekt");
+    let mut b = Blatt { fonts: [face(NORMAL)?, face(FETT)?], seiten: vec![vec![]], y: 60.0 };
+    kopf(&mut b, s, e, r);
+    if let Some(z) = r.zeit {
+        zeitaufstellung(&mut b, e, z)?;
+    }
+    posten(&mut b, r);
+    summen(&mut b, s, r);
     zeichne(b.seiten, s, e, r)
 }
 

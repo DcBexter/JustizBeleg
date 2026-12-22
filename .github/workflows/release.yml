@@ -9,12 +9,30 @@ on:
 permissions:
   contents: read
 
+# Ein neuer Stand im Pull Request macht den alten Lauf überflüssig. Main und Versionen laufen immer durch.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
-  CARGO_PROFILE_DEV_DEBUG: 0
   # renovate: datasource=github-releases depName=ZUGFeRD/mustangproject extractVersion=^core-(?<version>.+)$
   MUSTANG_VERSION: 2.27.0
 
 jobs:
+  testen:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --locked
+
   bauen:
     strategy:
       matrix:
@@ -34,18 +52,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked
       - run: cargo build --release --locked
       - name: Beispielrechnungen mit dem fertigen Programm erzeugen
         run: |
           ./target/release/justizbeleg --selftest beispiele
           test "$(ls beispiele | wc -l)" = 5
-      - name: Beispielrechnungen prüfen (ZUGFeRD, XRechnung, PDF/A-3)
-        run: |
-          curl -fsSL -o mustang.jar https://github.com/ZUGFeRD/mustangproject/releases/download/core-$MUSTANG_VERSION/Mustang-CLI-$MUSTANG_VERSION.jar
-          for f in beispiele/*; do
-            java -jar mustang.jar --action validate --disable-file-logging --source "$f"
-          done
       - name: Verpacken
         run: |
           mkdir dist
@@ -60,10 +71,15 @@ jobs:
         with:
           name: ${{ matrix.datei }}
           path: dist/*
+      # Nach dem Hochladen: Das fremde Prüfprogramm kommt so nie mit den fertigen Dateien in Berührung.
+      - name: Beispielrechnungen prüfen (ZUGFeRD, XRechnung, PDF/A-3)
+        run: |
+          curl -fsSL --proto '=https' -o mustang.jar https://github.com/ZUGFeRD/mustangproject/releases/download/core-$MUSTANG_VERSION/Mustang-CLI-$MUSTANG_VERSION.jar
+          printf '%s\0' beispiele/* | xargs -0 -n1 -P4 java -jar mustang.jar --action validate --disable-file-logging --source
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: bauen
+    needs: [testen, bauen]
     runs-on: ubuntu-latest
     permissions:
       contents: write
