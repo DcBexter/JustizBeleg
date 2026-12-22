@@ -87,6 +87,8 @@ pub struct Eingabe {
     pub termine: Vec<Termin>,
     /// Hin- und Rückfahrt zusammen, zählt wie Arbeitszeit.
     pub fahrzeit: String,
+    /// Bezeichnung der Fahrt auf der Rechnung.
+    pub fahrt: String,
     /// Letzter Termin in der Sache: Gesamtzeit nach § 8 Abs. 2 JVEG aufrunden. `None` = noch nicht beantwortet.
     pub schluss: Option<bool>,
     /// In früheren Rechnungen zu dieser Sache schon abgerechnete Zeit.
@@ -99,10 +101,21 @@ impl Eingabe {
         self.jveg && self.schluss == Some(true)
     }
 
+    /// Alle Tätigkeiten am selben Tag? Dann steht das Datum nur einmal da.
+    pub fn ein_tag(&self) -> bool {
+        self.termine.windows(2).all(|t| t[0].datum.trim() == t[1].datum.trim())
+    }
+
+    pub fn fahrt_text(&self) -> &str {
+        if self.fahrt.trim().is_empty() { FAHRT } else { self.fahrt.trim() }
+    }
+
     pub fn hat_zeit(&self) -> bool {
         !self.termine.is_empty() || minuten(&self.fahrzeit) != Ok(0)
     }
 }
+
+pub const FAHRT: &str = "Fahrzeit (Hin- und Rückfahrt)";
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub struct Zeit {
@@ -157,6 +170,9 @@ fn cent(d: Decimal) -> Decimal {
 
 pub fn datum(s: &str) -> Result<NaiveDate, String> {
     let t = s.trim();
+    if t.is_empty() {
+        return Err("Bitte ein Datum eintragen".into());
+    }
     // Auch „5.1.27“ annehmen.
     let kurz = t.rsplit('.').next().is_some_and(|j| j.len() == 2);
     NaiveDate::parse_from_str(t, if kurz { "%d.%m.%y" } else { "%d.%m.%Y" })
@@ -186,6 +202,9 @@ pub fn zeit_text(min: u32) -> String {
 
 /// Deutsche Zahl, z. B. „1.234,56“. Größer als 0.
 pub fn zahl(s: &str) -> Result<Decimal, String> {
+    if s.trim().is_empty() {
+        return Err("Bitte eine Zahl eintragen".into());
+    }
     let fehler = || format!("„{s}“ ist keine gültige Zahl (Beispiel: 12,50)");
     let t: String = s.chars().filter(|c| !c.is_whitespace() && *c != '€').collect();
     let (ganz, dezimal) = t.split_once(',').unwrap_or((&t, ""));
@@ -256,7 +275,7 @@ pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
         let mut details = vec![];
         for (i, t) in e.termine.iter().enumerate() {
             let hier = |f| format!("Tätigkeit {}: {f}", i + 1);
-            let tag = datum(&t.datum).map_err(hier)?;
+            let tag = datum(&t.datum).map_err(|f| format!("Datum des Termins: {f}"))?;
             if t.text.trim().is_empty() {
                 return Err(hier("Es fehlt die Beschreibung".into()));
             }
@@ -271,7 +290,7 @@ pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
         let fahrzeit = minuten(&e.fahrzeit).map_err(|f| format!("Fahrzeit: {f}"))?;
         if fahrzeit > 0 {
             erfasst += fahrzeit;
-            details.push(format!("Fahrzeit: {} Std.", zeit_text(fahrzeit)));
+            details.push(format!("{}: {} Std.", e.fahrt_text(), zeit_text(fahrzeit)));
         }
         let bisher = minuten(&e.bisher).map_err(|f| format!("Bereits abgerechnete Zeit: {f}"))?;
         let z = abrechnen(erfasst, bisher, e.rundet());
@@ -305,6 +324,10 @@ pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
 
     for (i, a) in e.auslagen.iter().enumerate() {
         let hier = |f: String| format!("Auslage {}: {f}", i + 1);
+        // Die leere Zeile, mit der jede Rechnung beginnt.
+        if a.text.trim().is_empty() && a.preis.trim().is_empty() {
+            continue;
+        }
         if a.text.trim().is_empty() {
             return Err(hier("Es fehlt die Bezeichnung".into()));
         }
@@ -386,6 +409,15 @@ pub fn leitweg_ok(s: &str) -> bool {
 }
 
 /// Alles, was außer den Beträgen für eine gültige E-Rechnung fehlt oder falsch ist.
+pub fn mail_ok(s: &str) -> bool {
+    let mail = s.trim();
+    mail.split_once('@').is_some_and(|(a, b)| !a.is_empty() && b.contains('.') && !b.contains('@') && !mail.contains(' '))
+}
+
+pub fn telefon_ok(s: &str) -> bool {
+    s.chars().filter(|c| c.is_ascii_digit()).count() >= 3
+}
+
 pub fn maengel(s: &Stammdaten, e: &Eingabe) -> Vec<String> {
     let mut m = vec![];
     let g = &e.gericht;
@@ -413,12 +445,10 @@ pub fn maengel(s: &Stammdaten, e: &Eingabe) -> Vec<String> {
     if !s.iban.trim().is_empty() && !iban_ok(&s.iban) {
         m.push("Meine Daten: Die IBAN enthält einen Tippfehler".into());
     }
-    let mail = s.email.trim();
-    if !mail.is_empty() && !mail.split_once('@').is_some_and(|(a, b)| !a.is_empty() && b.contains('.') && !b.contains('@') && !mail.contains(' ')) {
+    if !s.email.trim().is_empty() && !mail_ok(&s.email) {
         m.push("Meine Daten: Die E-Mail-Adresse ist ungültig".into());
     }
-    let ziffern = s.telefon.chars().filter(|c| c.is_ascii_digit()).count();
-    if !s.telefon.trim().is_empty() && ziffern < 3 {
+    if !s.telefon.trim().is_empty() && !telefon_ok(&s.telefon) {
         m.push("Meine Daten: Die Telefonnummer ist ungültig".into());
     }
     if s.zahlungsziel.trim().parse::<u16>().is_err() {
@@ -549,12 +579,21 @@ pub fn xml(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> String {
         netto = r.netto, steuer = r.steuer, brutto = r.brutto)
 }
 
-/// Erhöht die letzte Zahl: „2027-009“ → „2027-010“.
-pub fn naechste_nummer(s: &str) -> String {
+/// Erhöht die letzte Zahl: „2027-009“ → „2027-010“. Beginnt die Nummer mit einem vergangenen Jahr,
+/// geht es im neuen Jahr wieder bei 1 los. Ohne brauchbare Vorgabe: „2027-001“.
+pub fn naechste_nummer(s: &str, jahr: i32) -> String {
+    let s = s.trim();
     let start = s.trim_end_matches(|c: char| c.is_ascii_digit()).len();
     match s[start..].parse::<u64>() {
-        Ok(n) => format!("{}{:0breite$}", &s[..start], n + 1, breite = s.len() - start),
-        Err(_) => String::new(),
+        Ok(n) => {
+            let breite = s.len() - start;
+            let altes_jahr = s[..start].get(..4).and_then(|j| j.parse::<i32>().ok()).filter(|j| (2000..jahr).contains(j));
+            match altes_jahr {
+                Some(_) => format!("{jahr}{}{:0breite$}", &s[4..start], 1),
+                None => format!("{}{:0breite$}", &s[..start], n.saturating_add(1)),
+            }
+        }
+        Err(_) => format!("{jahr}-001"),
     }
 }
 
@@ -580,7 +619,7 @@ pub fn beispiel() -> (Stammdaten, Eingabe) {
         },
         stundensatz: t("120,00"),
         termine: vec![termin("12.01.2027", "0:35"), termin("19.01.2027", "0:45")],
-        fahrzeit: t("0:40"),
+        fahrzeit: t("0:40"), fahrt: String::new(),
         schluss: Some(true), bisher: String::new(),
         auslagen: vec![
             Auslage { text: t("Bahnfahrt Hin- und Rückfahrt"), menge: t("1"), preis: t("53,50"), km: false, enthalten: 7, ust: 19 },
@@ -617,8 +656,15 @@ mod tests {
         // 2,0 Std. × 120 = 240,00; 53,50/1,07 = 50,00; 85 × 0,42 = 35,70
         assert_eq!((r.netto, r.steuer, r.brutto), (dez("325.70"), dez("61.88"), dez("387.58")));
 
+        assert!(!e.ein_tag());
         e.schluss = Some(false);
         e.termine.truncate(1);
+        assert!(e.ein_tag());
+        // Leere Zeile zählt nicht, ein Betrag ohne Bezeichnung ist ein Fehler.
+        e.auslagen.push(Auslage { menge: "1".into(), enthalten: 7, ust: 19, ..Default::default() });
+        let mut ohne_text = e.clone();
+        ohne_text.auslagen[2].preis = "5".into();
+        assert!(berechne(&ohne_text).is_err());
         e.fahrzeit = "0:20".into();
         e.auslagen[0].ust = 7;
         let r = berechne(&e).unwrap();
@@ -686,7 +732,9 @@ mod tests {
         }
         assert!(datum("31.02.2027").is_err() && datum("1.1.277").is_err() && datum("1.1.2027") == datum("01.01.27") && datum("1.1.27").is_ok());
         assert_eq!((zahl_text(dez("1234567.5"), 2), zahl_text(dez("85"), 0)), ("1.234.567,50".into(), "85".into()));
-        assert_eq!((naechste_nummer("2027-009"), naechste_nummer("abc")), ("2027-010".into(), String::new()));
+        for (alt, neu) in [("2027-009", "2027-010"), ("2026-117", "2027-001"), ("2026/R-9", "2027/R-1"), ("117", "118"), ("G 2026-99", "G 2026-100"), ("", "2027-001"), ("abc", "2027-001")] {
+            assert_eq!(naechste_nummer(alt, 2027), neu, "{alt}");
+        }
     }
 
     #[test]

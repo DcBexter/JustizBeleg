@@ -1,5 +1,6 @@
 use crate::rechnung::*;
 use crate::{dateiname, pdf, schreiben, speichern, update};
+use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, RichText, Sense, Stroke, vec2};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -26,6 +27,9 @@ mod symbol {
     pub const SUCHEN: &str = "\u{e094}";
     pub const LADEN: &str = "\u{e20c}";
     pub const PFEIL: &str = "\u{e136}";
+    pub const LINKS: &str = "\u{e138}";
+    pub const RECHTS: &str = "\u{e13a}";
+    pub const KALENDER: &str = "\u{e10a}";
     pub const FERTIG: &str = "\u{e184}";
     pub const ACHTUNG: &str = "\u{e4e2}";
 }
@@ -88,6 +92,8 @@ struct App {
     seite: Seite,
     /// Zuletzt automatisch eingetragene Zeit aus früheren Rechnungen (Minuten)
     bisher_auto: u32,
+    /// Leere Pflichtfelder rot zeigen
+    streng: bool,
     /// Schritt der Einrichtung
     schritt: usize,
     /// PDF der Rechnung im Formular, falls es sie schon gibt. Speichern ersetzt sie dann.
@@ -165,13 +171,26 @@ fn sichern(p: &Path, s: &impl serde::Serialize) -> std::io::Result<()> {
     schreiben(p, &serde_json::to_vec_pretty(s)?)
 }
 
+/// Fortlaufend nach der letzten Rechnung, ohne eine schon vergebene Nummer zu wiederholen.
+fn freie_nummer(s: &Stammdaten) -> String {
+    let jahr = chrono::Local::now().year();
+    let mut nummer = naechste_nummer(&s.letzte_nummer, jahr);
+    while Path::new(s.ordner.trim()).join(format!("{}.pdf", dateiname(&nummer))).exists() {
+        nummer = naechste_nummer(&nummer, jahr);
+    }
+    nummer
+}
+
 fn leere_eingabe(s: &Stammdaten) -> Eingabe {
     Eingabe {
         jveg: !s.ohne_jveg,
-        nummer: naechste_nummer(&s.letzte_nummer),
+        nummer: freie_nummer(s),
         datum: heute(),
         stundensatz: s.stundensatz.clone(),
         termine: vec![Termin::neu(!s.ohne_jveg)],
+        fahrt: FAHRT.into(),
+        // Eine leere Zeile zeigt gleich, was sich eintragen lässt.
+        auslagen: vec![Auslage { menge: "1".into(), enthalten: 7, ust: 19, ..Default::default() }],
         ..Default::default()
     }
 }
@@ -211,7 +230,7 @@ fn hauptknopf(ui: &mut egui::Ui, text: &str) -> egui::Response {
 }
 
 fn knopf(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    ui.add(egui::Button::new(text).min_size(vec2(0.0, 40.0)))
+    ui.add(egui::Button::new(text).min_size(vec2(0.0, 38.0)))
 }
 
 fn karte(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)) {
@@ -258,8 +277,12 @@ fn feld(ui: &mut egui::Ui, wert: &mut String, hinweis: &str, breite: f32, fehler
         if fehler.is_some() {
             ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(2.0, ROT);
         }
+        let rot = fehler.is_some();
         // Feste Größe: In Tabellen würde das Feld sonst auf die Breite der Überschrift schrumpfen.
         let r = ui.add_sized([breite, 38.0], egui::TextEdit::singleline(wert).hint_text(RichText::new(hinweis).color(Color32::from_gray(105))).align(egui::Align2::LEFT_CENTER));
+        if rot {
+            zum_fehler(ui, &r);
+        }
         match fehler {
             Some(f) => r.on_hover_text(f),
             None => r,
@@ -284,21 +307,135 @@ fn falsch<T>(wert: &str, pruefe: impl FnOnce(&str) -> Result<T, String>) -> Opti
     if wert.trim().is_empty() { None } else { pruefe(wert).err() }
 }
 
-fn datum_feld(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id) {
-    let fehler = falsch(wert, datum);
-    let r = feld(ui, wert, "TT.MM.JJJJ", 118.0, fehler).labelled_by(titel);
-    if r.lost_focus()
-        && let Ok(d) = datum(wert)
-    {
-        *wert = datum_text(d);
+const FEHLT: &str = "Bitte ausfüllen";
+
+/// Nach einem vergeblichen „Rechnung erstellen“ (`streng`) sind auch leere Pflichtfelder rot.
+fn fehlt(streng: bool, wert: &str, sonst: Option<String>) -> Option<String> {
+    if streng && wert.trim().is_empty() { Some(FEHLT.into()) } else { sonst }
+}
+
+fn sprung_id() -> egui::Id {
+    egui::Id::unique("zum_ersten_fehler")
+}
+
+/// Rollt einmal zum obersten roten Feld, denn das Formular ist länger als das Fenster.
+fn zum_fehler(ui: &egui::Ui, r: &egui::Response) {
+    if ui.data_mut(|d| d.remove_temp::<bool>(sprung_id())).is_some() {
+        r.scroll_to_me(Some(egui::Align::Center));
     }
 }
 
+/// Datum zum Eintippen, beim Anklicken geht zusätzlich ein Kalender auf.
+fn datum_feld(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id, streng: bool) {
+    use egui::{Popup, PopupCloseBehavior, SetOpenCommand};
+    let fehler = fehlt(streng, wert, falsch(wert, datum));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let r = feld(ui, wert, "TT.MM.JJJJ", 118.0, fehler).labelled_by(titel);
+        if r.lost_focus()
+            && let Ok(d) = datum(wert)
+        {
+            *wert = datum_text(d);
+        }
+        let k = symbolknopf(ui, symbol::KALENDER, "Kalender");
+        let id = r.id.with("kalender");
+        let monat_id = id.with("monat");
+        let befehl = if k.clicked() {
+            Some(SetOpenCommand::Toggle)
+        } else if r.clicked() {
+            Some(SetOpenCommand::Bool(true))
+        } else if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Tab) || i.key_pressed(egui::Key::Enter)) {
+            Some(SetOpenCommand::Bool(false))
+        } else {
+            None
+        };
+        // Beim Öffnen und beim Tippen zum eingetragenen Datum blättern.
+        if befehl.is_some() || r.changed() {
+            ui.data_mut(|d| d.remove::<NaiveDate>(monat_id));
+        }
+        Popup::from_response(&r).id(id).open_memory(befehl).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            let gewaehlt = datum(wert).ok();
+            let heute = chrono::Local::now().date_naive();
+            let mut monat = ui.data(|d| d.get_temp(monat_id)).unwrap_or(gewaehlt.unwrap_or(heute));
+            if let Some(d) = kalender(ui, &mut monat, gewaehlt, heute) {
+                *wert = datum_text(d);
+                ui.close();
+            }
+            ui.data_mut(|d| d.insert_temp(monat_id, monat));
+        });
+    });
+}
+
+fn symbolknopf(ui: &mut egui::Ui, zeichen: &str, name: &str) -> egui::Response {
+    let r = ui.add(egui::Button::new(symbol_text(zeichen, 22.0, BLAU)).min_size(vec2(38.0, 38.0))).on_hover_text(name);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    r
+}
+
+/// Sechs Wochen ab dem Montag vor dem Monatsersten.
+fn kalendertage(monat: NaiveDate) -> impl Iterator<Item = NaiveDate> {
+    let erster = monat.with_day(1).unwrap_or(monat);
+    let montag = erster - chrono::Days::new(erster.weekday().num_days_from_monday().into());
+    montag.iter_days().take(42)
+}
+
+/// Monatsblatt, liefert den angeklickten Tag.
+fn kalender(ui: &mut egui::Ui, monat: &mut NaiveDate, gewaehlt: Option<NaiveDate>, heute: NaiveDate) -> Option<NaiveDate> {
+    const MONATE: [&str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+    const TAG: egui::Vec2 = vec2(50.0, 36.0);
+    let mut wahl = None;
+    ui.set_width(7.0 * TAG.x + 6.0 * 2.0);
+    ui.horizontal(|ui| {
+        if symbolknopf(ui, symbol::LINKS, "Voriger Monat").clicked() {
+            *monat = *monat - chrono::Months::new(1);
+        }
+        let platz = vec2(ui.available_width() - 38.0 - ui.spacing().item_spacing.x, 38.0);
+        ui.add_sized(platz, egui::Label::new(fett(format!("{} {}", MONATE[monat.month0() as usize], monat.year()), 18.0)));
+        if symbolknopf(ui, symbol::RECHTS, "Nächster Monat").clicked() {
+            *monat = *monat + chrono::Months::new(1);
+        }
+    });
+    egui::Grid::new("tage").spacing([2.0, 2.0]).min_col_width(TAG.x).show(ui, |ui| {
+        for t in ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"] {
+            ui.add_sized([TAG.x, 24.0], egui::Label::new(RichText::new(t).color(GRAU)));
+        }
+        ui.end_row();
+        for (i, tag) in kalendertage(*monat).enumerate() {
+            let farbe = if Some(tag) == gewaehlt {
+                Color32::WHITE
+            } else if tag.month() == monat.month() {
+                Color32::from_gray(20)
+            } else {
+                Color32::from_gray(115)
+            };
+            let knopf = egui::Button::new(RichText::new(tag.day().to_string()).color(farbe))
+                .fill(if Some(tag) == gewaehlt { BLAU } else { Color32::WHITE })
+                .stroke(if tag == heute { Stroke::new(2.0, BLAU) } else { Stroke::NONE });
+            let r = ui.add_sized(TAG, knopf);
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, Some(tag) == gewaehlt, datum_text(tag)));
+            if r.clicked() {
+                wahl = Some(tag);
+            }
+            if i % 7 == 6 {
+                ui.end_row();
+            }
+        }
+    });
+    ui.add_space(4.0);
+    if knopf(ui, "Heute").clicked() {
+        wahl = Some(heute);
+    }
+    wahl
+}
+
 /// Getrennte Felder für Stunden und Minuten, gespeichert als „Std:Min“.
-fn zeit_feld(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id) {
+fn zeit_feld(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id, streng: bool) {
     let (h, m) = wert.split_once(':').unwrap_or((wert, ""));
     let (mut h, mut m) = (h.to_string(), m.to_string());
-    let fehler = falsch(wert, minuten);
+    let fehler = match minuten(wert) {
+        Ok(0) if streng => Some(FEHLT.into()),
+        ergebnis => ergebnis.err(),
+    };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
         let rh = feld(ui, &mut h, "0", 46.0, fehler.clone()).labelled_by(titel);
@@ -337,39 +474,49 @@ fn gitter(id: &str) -> egui::Grid {
     egui::Grid::new(id.to_string()).num_columns(2).min_col_width(210.0).spacing([14.0, 8.0])
 }
 
-fn anschrift_karte(ui: &mut egui::Ui, s: &mut Stammdaten) {
+fn anschrift_karte(ui: &mut egui::Ui, s: &mut Stammdaten, streng: bool) {
     karte(ui, "Name und Anschrift", |ui| {
         gitter("anschrift").show(ui, |ui| {
-            zeile(ui, "Name", &mut s.name, "", 420.0, None);
+            let pflicht = |wert: &str| fehlt(streng, wert, None);
+            let f = pflicht(&s.name);
+            zeile(ui, "Name", &mut s.name, "", 420.0, f);
             zeile(ui, "Zusatz (freiwillig)", &mut s.zusatz, "z. B. Sachverständiger für …", 420.0, None);
-            zeile(ui, "Straße und Hausnummer", &mut s.strasse, "", 420.0, None);
-            zeile(ui, "Postleitzahl", &mut s.plz, "", 100.0, None);
-            zeile(ui, "Ort", &mut s.ort, "", 420.0, None);
-            zeile(ui, "Telefon", &mut s.telefon, "", 420.0, None);
-            zeile(ui, "E-Mail", &mut s.email, "", 420.0, None);
+            let f = pflicht(&s.strasse);
+            zeile(ui, "Straße und Hausnummer", &mut s.strasse, "", 420.0, f);
+            let f = pflicht(&s.plz);
+            zeile(ui, "Postleitzahl", &mut s.plz, "", 100.0, f);
+            let f = pflicht(&s.ort);
+            zeile(ui, "Ort", &mut s.ort, "", 420.0, f);
+            let f = pflicht(&s.telefon).or((streng && !telefon_ok(&s.telefon)).then(|| "Diese Telefonnummer ist zu kurz".into()));
+            zeile(ui, "Telefon", &mut s.telefon, "", 420.0, f);
+            let f = pflicht(&s.email).or((streng && !mail_ok(&s.email)).then(|| "Diese E-Mail-Adresse ist nicht vollständig".into()));
+            zeile(ui, "E-Mail", &mut s.email, "", 420.0, f);
         });
     });
 }
 
-fn steuer_karte(ui: &mut egui::Ui, s: &mut Stammdaten) {
+fn steuer_karte(ui: &mut egui::Ui, s: &mut Stammdaten, streng: bool) {
     karte(ui, "Steuer und Bank", |ui| {
         hinweis(ui, "Steuernummer oder USt-IdNr.: Eine der beiden genügt.");
         ui.add_space(4.0);
         gitter("steuer").show(ui, |ui| {
-            zeile(ui, "Steuernummer", &mut s.steuernummer, "", 260.0, None);
-            zeile(ui, "USt-IdNr.", &mut s.ust_id, "DE…", 260.0, None);
+            let f = (streng && s.steuernummer.trim().is_empty() && s.ust_id.trim().is_empty()).then(|| "Bitte eine der beiden Nummern eintragen".to_string());
+            zeile(ui, "Steuernummer", &mut s.steuernummer, "", 260.0, f.clone());
+            zeile(ui, "USt-IdNr.", &mut s.ust_id, "DE…", 260.0, f);
             let f = falsch(&s.iban, |i| if iban_ok(i) { Ok(()) } else { Err("Die IBAN ist noch nicht vollständig oder enthält einen Tippfehler.".into()) });
+            let f = fehlt(streng, &s.iban, f);
             zeile(ui, "IBAN", &mut s.iban, "DE…", 320.0, f);
         });
     });
 }
 
-fn abrechnung_karte(ui: &mut egui::Ui, s: &mut Stammdaten) {
+fn abrechnung_karte(ui: &mut egui::Ui, s: &mut Stammdaten, streng: bool) {
     karte(ui, "Abrechnung", |ui| {
         gitter("abrechnung").show(ui, |ui| {
             let f = falsch(&s.stundensatz, zahl);
             zeile(ui, "Üblicher Stundensatz in €", &mut s.stundensatz, "120,00", 118.0, f);
             let f = falsch(&s.zahlungsziel, |z| z.trim().parse::<u16>().map_err(|_| "Bitte ganze Tage eingeben".into()));
+            let f = fehlt(streng, &s.zahlungsziel, f);
             zeile(ui, "Zahlbar innerhalb von Tagen", &mut s.zahlungsziel, "30", 80.0, f);
         });
         ui.add_space(6.0);
@@ -463,6 +610,7 @@ impl App {
 
     fn ausfuehren(&mut self, ziel: Danach) {
         self.stand = leere_eingabe(&self.s);
+        self.streng = false;
         let mut status = String::new();
         (self.e, self.vorhanden) = match ziel {
             Danach::Neu(g) => (Eingabe { gericht: g, ..self.stand.clone() }, None),
@@ -506,10 +654,12 @@ impl App {
         f
     }
 
-    fn erstellen(&mut self) {
+    fn erstellen(&mut self, ctx: &egui::Context) {
         let mut m = maengel(&self.s, &self.e);
         m.extend(berechne(&self.e).err());
         if !m.is_empty() {
+            self.streng = true;
+            ctx.data_mut(|d| d.insert_temp(sprung_id(), true));
             return self.zeige(Dialog::Hinweis("Es fehlt noch etwas".into(), m));
         }
         if self.vorhanden.is_some() { self.zeige(Dialog::Ersetzen) } else { self.schreibe_rechnung() }
@@ -658,6 +808,7 @@ impl App {
     fn seite_rechnung(&mut self, ui: &mut egui::Ui) {
         let mut empfaenger_dialog = None;
         let frueher = self.bisher_eintragen();
+        let streng = self.streng;
         let e = &mut self.e;
         ui.columns(2, |sp| {
             karte(&mut sp[0], "1. Empfänger", |ui| {
@@ -681,6 +832,11 @@ impl App {
                         }
                     }
                 }
+                let g = &e.gericht;
+                if streng && [&g.name, &g.strasse, &g.plz, &g.ort].iter().any(|w| w.trim().is_empty()) {
+                    let r = ui.label(RichText::new("Bitte einen Empfänger mit vollständiger Anschrift auswählen").color(ROT));
+                    zum_fehler(ui, &r);
+                }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if knopf(ui, "Neuer Empfänger …").clicked() {
@@ -698,34 +854,51 @@ impl App {
                         ui.label(fett(&e.nummer, 17.0));
                         ui.end_row();
                     } else {
-                        zeile(ui, "Rechnungsnummer", &mut e.nummer, "z. B. 2027-001", 190.0, None);
+                        let f = fehlt(streng, &e.nummer, None);
+                        zeile(ui, "Rechnungsnummer", &mut e.nummer, "z. B. 2027-001", 190.0, f);
                     }
                     let l = ui.label("Datum");
-                    datum_feld(ui, &mut e.datum, l.id);
+                    datum_feld(ui, &mut e.datum, l.id, streng);
                     ui.end_row();
                     if e.jveg {
-                        zeile(ui, "Aktenzeichen", &mut e.aktenzeichen, "z. B. 12 O 345/26", 190.0, None);
+                        let f = fehlt(streng, &e.aktenzeichen, None);
+                        zeile(ui, "Aktenzeichen", &mut e.aktenzeichen, "z. B. 12 O 345/26", 190.0, f);
                     } else {
                         zeile(ui, "Auftrag (freiwillig)", &mut e.aktenzeichen, "z. B. Bestellnummer", 190.0, None);
                     }
-                    let f = falsch(&e.stundensatz, zahl);
+                    let f = fehlt(streng && e.hat_zeit(), &e.stundensatz, falsch(&e.stundensatz, zahl));
                     zeile(ui, "Stundensatz in €", &mut e.stundensatz, "120,00", 118.0, f);
                 });
             });
         });
 
-        karte(ui, "3. Tätigkeiten beim Termin", |ui| {
-            let textbreite = (ui.available_width() - 520.0).max(200.0);
+        karte(ui, if e.jveg { "3. Termin und Tätigkeiten" } else { "3. Tätigkeiten" }, |ui| {
+            // Bei Gericht gehört zu jeder Rechnung ein Termin, sonst hat jede Tätigkeit ihr eigenes Datum.
+            let ein_datum = e.jveg && e.ein_tag();
+            if ein_datum && let Some(t) = e.termine.first() {
+                let mut tag = t.datum.clone();
+                ui.horizontal(|ui| {
+                    let l = ui.label("Datum des Termins");
+                    datum_feld(ui, &mut tag, l.id, streng);
+                });
+                e.termine.iter_mut().for_each(|t| t.datum = tag.clone());
+                ui.add_space(8.0);
+            }
+            let textbreite = (ui.available_width() - if ein_datum { 380.0 } else { 566.0 }).max(200.0);
             let mut weg = None;
             let entfernbar = e.termine.len() > 1 || !e.jveg;
             if !e.termine.is_empty() {
                 egui::Grid::new("termine").num_columns(4).spacing([16.0, 8.0]).show(ui, |ui| {
-                    let k = ["Datum", "Was wurde gemacht?", "Dauer"].map(|k| ui.label(fett(k, 16.0)).id);
+                    let kd = (!ein_datum).then(|| ui.label(fett("Datum", 16.0)).id);
+                    let k = ["Was wurde gemacht?", "Dauer"].map(|k| ui.label(fett(k, 16.0)).id);
                     ui.end_row();
                     for (i, t) in e.termine.iter_mut().enumerate() {
-                        datum_feld(ui, &mut t.datum, k[0]);
-                        feld(ui, &mut t.text, "z. B. Ortsbesichtigung", textbreite, None).labelled_by(k[1]);
-                        zeit_feld(ui, &mut t.arbeit, k[2]);
+                        if let Some(kd) = kd {
+                            datum_feld(ui, &mut t.datum, kd, streng);
+                        }
+                        let f = fehlt(streng, &t.text, None);
+                        feld(ui, &mut t.text, "z. B. Ortsbesichtigung", textbreite, f).labelled_by(k[0]);
+                        zeit_feld(ui, &mut t.arbeit, k[1], streng);
                         if entfernbar && knopf(ui, "Entfernen").clicked() {
                             weg = Some(i);
                         }
@@ -744,26 +917,31 @@ impl App {
         });
 
         karte(ui, "4. Fahrt und Auslagen", |ui| {
-            ui.horizontal(|ui| {
-                let l = ui.label("Fahrzeit (Hin- und Rückfahrt zusammen)");
-                zeit_feld(ui, &mut e.fahrzeit, l.id);
+            let breite = (ui.available_width() - 380.0).max(200.0);
+            egui::Grid::new("fahrt").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                let k = ["Fahrt", "Dauer hin und zurück"].map(|k| ui.label(fett(k, 16.0)).id);
+                ui.end_row();
+                feld(ui, &mut e.fahrt, FAHRT, breite, None).labelled_by(k[0]);
+                zeit_feld(ui, &mut e.fahrzeit, k[1], false);
             });
-            ui.add_space(8.0);
+            ui.add_space(12.0);
             let textbreite = (ui.available_width() - 735.0).max(100.0);
             let mut weg = None;
             if !e.auslagen.is_empty() {
                 egui::Grid::new("auslagen").num_columns(5).spacing([16.0, 8.0]).show(ui, |ui| {
-                    let k = ["Bezeichnung", "Menge", "Preis", "Umsatzsteuer"].map(|k| ui.label(fett(k, 16.0)).id);
+                    let k = ["Fahrtkosten und Auslagen", "Menge", "Preis", "Umsatzsteuer"].map(|k| ui.label(fett(k, 16.0)).id);
                     ui.end_row();
                     for (i, a) in e.auslagen.iter_mut().enumerate() {
-                        feld(ui, &mut a.text, "z. B. Porto", textbreite, None).labelled_by(k[0]);
+                        let streng = streng && (ist_belegt(&a.text) || ist_belegt(&a.preis));
+                        let f = fehlt(streng, &a.text, None);
+                        feld(ui, &mut a.text, "z. B. Fahrkarte oder Porto", textbreite, f).labelled_by(k[0]);
                         ui.horizontal(|ui| {
-                            let f = falsch(&a.menge, zahl);
+                            let f = fehlt(streng, &a.menge, falsch(&a.menge, zahl));
                             feld(ui, &mut a.menge, "", 60.0, f).labelled_by(k[1]);
                             ui.label(if a.km { "km" } else { "Stück" });
                         });
                         ui.horizontal(|ui| {
-                            let f = falsch(&a.preis, zahl);
+                            let f = fehlt(streng, &a.preis, falsch(&a.preis, zahl));
                             feld(ui, &mut a.preis, "0,00", 80.0, f).labelled_by(k[2]);
                             ui.label(if a.km { "€ je km" } else { "€" });
                         });
@@ -793,6 +971,8 @@ impl App {
                     ("+ Sonstiges", "", "1", "", false, 0),
                 ] {
                     if knopf(ui, titel).clicked() {
+                        // Eine noch leere Zeile füllen, statt eine weitere darunterzusetzen.
+                        e.auslagen.pop_if(|a| a.text.trim().is_empty() && a.preis.trim().is_empty());
                         e.auslagen.push(Auslage { text: text.into(), menge: menge.into(), preis: preis.into(), km, enthalten, ust: 19 });
                     }
                 }
@@ -804,6 +984,10 @@ impl App {
         });
         if e.jveg && e.hat_zeit() {
             karte(ui, "5. Ist das der letzte Termin in dieser Sache?", |ui| {
+                if streng && e.schluss.is_none() {
+                    let r = ui.label(RichText::new("Bitte auswählen").color(ROT));
+                    zum_fehler(ui, &r);
+                }
                 ui.radio_value(&mut e.schluss, Some(false), "Nein, es kommen noch weitere. Die Zeit wird auf die Minute genau abgerechnet.");
                 ui.radio_value(&mut e.schluss, Some(true), "Ja. Die Zeit aller Termine zusammen wird aufgerundet (§ 8 Abs. 2 JVEG).");
                 if !e.rundet() {
@@ -818,7 +1002,7 @@ impl App {
                 }
                 ui.horizontal(|ui| {
                     let l = ui.label("In dieser Sache schon abgerechnet:");
-                    zeit_feld(ui, &mut e.bisher, l.id);
+                    zeit_feld(ui, &mut e.bisher, l.id, false);
                 });
                 if let Some(z) = berechne(e).ok().and_then(|r| r.zeit).filter(|z| z.bisher > 0) {
                     ui.label(format!(
@@ -936,9 +1120,9 @@ impl App {
     }
 
     fn seite_daten(&mut self, ui: &mut egui::Ui) {
-        anschrift_karte(ui, &mut self.s);
-        steuer_karte(ui, &mut self.s);
-        abrechnung_karte(ui, &mut self.s);
+        anschrift_karte(ui, &mut self.s, self.streng);
+        steuer_karte(ui, &mut self.s, self.streng);
+        abrechnung_karte(ui, &mut self.s, self.streng);
         self.ordner_waehlen |= ordner_karte(ui, &self.s);
         ui.add_space(6.0);
         if knopf(ui, "Einrichtung erneut starten").on_hover_text("Alle Angaben Schritt für Schritt durchgehen. Sie bleiben ausgefüllt.").clicked() {
@@ -983,9 +1167,9 @@ impl App {
                     });
                 });
             }
-            1 => anschrift_karte(ui, &mut self.s),
-            2 => steuer_karte(ui, &mut self.s),
-            3 => abrechnung_karte(ui, &mut self.s),
+            1 => anschrift_karte(ui, &mut self.s, self.streng),
+            2 => steuer_karte(ui, &mut self.s, self.streng),
+            3 => abrechnung_karte(ui, &mut self.s, self.streng),
             4 => {
                 self.ordner_waehlen |= ordner_karte(ui, &self.s);
                 ui.label("Wer nichts ändert, findet die Rechnungen im angezeigten Ordner.");
@@ -1028,6 +1212,8 @@ impl App {
                     self.einrichtung_beenden();
                 } else {
                     self.schritt += 1;
+                    // Wer vom Ergebnis zurückgeht, sieht gleich, was noch fehlt.
+                    self.streng |= self.schritt + 1 == SCHRITTE;
                     self.daten_sichern();
                 }
             }
@@ -1045,6 +1231,7 @@ impl App {
     }
 
     fn einrichtung_beenden(&mut self) {
+        self.streng = false;
         self.s.eingerichtet = true;
         self.daten_uebernehmen();
         self.gehe_zu(Seite::Rechnung);
@@ -1057,7 +1244,7 @@ impl App {
             // Rechts die Schaltfläche, links der Betrag: Zuerst rechts belegen, damit nichts überlappt.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add(egui::Button::new(fett(titel, 21.0).color(Color32::WHITE)).fill(BLAU).min_size(vec2(240.0, 56.0))).clicked() {
-                    self.erstellen();
+                    self.erstellen(ui.ctx());
                 }
                 if self.e != self.stand && ui.add(egui::Button::new("Verwerfen …").min_size(vec2(0.0, 56.0))).clicked() {
                     self.wechseln(Danach::Neu(Gericht::default()));
@@ -1201,21 +1388,28 @@ impl App {
                 kopf(ui, symbol::ADRESSEN, BLAU, if platz.is_some() { "Empfänger ändern" } else { "Neuer Empfänger" });
                 egui::Grid::new("empfaenger_felder").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                     let l = ui.label("Name");
-                    let r = feld(ui, &mut g.name, "z. B. Landgericht … oder Firma", 400.0, None).labelled_by(l.id);
-                    if neu {
-                        r.request_focus();
-                    }
+                    let pflicht = |wert: &str| fehlt(!fehler.is_empty(), wert, None);
+                    let f = pflicht(&g.name);
+                    ui.vertical(|ui| {
+                        let r = feld(ui, &mut g.name, "z. B. Landgericht … oder Firma", 400.0, f.clone()).labelled_by(l.id);
+                        if neu {
+                            r.request_focus();
+                        }
+                        if let Some(f) = f {
+                            ui.label(RichText::new(f).color(ROT));
+                        }
+                    });
                     ui.end_row();
-                    zeile(ui, "Straße und Hausnummer", &mut g.strasse, "", 400.0, None);
-                    zeile(ui, "Postleitzahl", &mut g.plz, "", 100.0, None);
-                    zeile(ui, "Ort", &mut g.ort, "", 400.0, None);
+                    let f = pflicht(&g.strasse);
+                    zeile(ui, "Straße und Hausnummer", &mut g.strasse, "", 400.0, f);
+                    let f = pflicht(&g.plz);
+                    zeile(ui, "Postleitzahl", &mut g.plz, "", 100.0, f);
+                    let f = pflicht(&g.ort);
+                    zeile(ui, "Ort", &mut g.ort, "", 400.0, f);
                     let f = falsch(&g.leitweg_id, |l| if leitweg_ok(l) { Ok(()) } else { Err("Noch nicht vollständig oder ein Tippfehler".into()) });
                     zeile(ui, "Leitweg-ID (freiwillig)", &mut g.leitweg_id, "", 400.0, f);
                 });
                 hinweis(ui, "Die Leitweg-ID haben nur Behörden und Gerichte. Sie teilen sie auf Nachfrage mit.");
-                for f in fehler.iter() {
-                    ui.label(RichText::new(f).color(ROT));
-                }
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     if hauptknopf(ui, "Speichern").clicked() {
@@ -1369,7 +1563,7 @@ impl App {
         } else if gedrueckt(Modifiers::COMMAND, Key::N) {
             self.wechseln(Danach::Neu(Gericht::default()));
         } else if self.seite == Seite::Rechnung && gedrueckt(Modifiers::COMMAND, Key::S) {
-            self.erstellen();
+            self.erstellen(ctx);
         }
     }
 }
@@ -1513,7 +1707,8 @@ pub fn starten() -> eframe::Result {
                 f.size = 17.0;
             }
             st.spacing.button_padding = vec2(14.0, 6.0);
-            st.spacing.interact_size.y = 34.0;
+            // So hoch wie die Eingabefelder, sonst sitzen Felder nebeneinander nicht auf einer Linie.
+            st.spacing.interact_size.y = 38.0;
             st.spacing.icon_spacing = 9.0;
             st.spacing.icon_width = 22.0;
             st.spacing.icon_width_inner = 13.0;
@@ -1554,6 +1749,7 @@ pub fn starten() -> eframe::Result {
             e,
             seite: if s.eingerichtet || !s.name.is_empty() { Seite::Rechnung } else { Seite::Einrichtung },
             bisher_auto: 0,
+            streng: false,
             schritt: 0,
             vorhanden: None,
             liste: liste_laden(Path::new(s.ordner.trim())),
@@ -1581,4 +1777,18 @@ pub fn starten() -> eframe::Result {
         }
         Ok(Box::new(app))
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kalenderblatt() {
+        let tag = |s| datum(s).unwrap();
+        for (monat, erster, letzter) in [("22.12.2026", "30.11.2026", "10.01.2027"), ("29.02.2028", "31.01.2028", "12.03.2028"), ("01.02.2027", "01.02.2027", "14.03.2027")] {
+            let tage: Vec<_> = kalendertage(tag(monat)).collect();
+            assert_eq!((tage[0], tage[41], tage.len()), (tag(erster), tag(letzter), 42), "{monat}");
+        }
+    }
 }

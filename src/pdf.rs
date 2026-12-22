@@ -104,9 +104,11 @@ fn posten_kopf(b: &mut Blatt) {
     b.y += 14.0;
 }
 
-fn zeiten_kopf(b: &mut Blatt) {
-    b.text(LINKS, 9.0, true, "Datum");
-    b.text(125.0, 9.0, true, "Tätigkeit");
+fn zeiten_kopf(b: &mut Blatt, ein_tag: bool) {
+    if !ein_tag {
+        b.text(LINKS, 9.0, true, "Datum");
+    }
+    b.text(if ein_tag { LINKS } else { 125.0 }, 9.0, true, "Tätigkeit");
     b.rechts(RECHTS, 9.0, true, "Std.:Min.");
     b.y += 5.0;
     b.linie();
@@ -181,28 +183,41 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
 
     // Zeitaufstellung
     if let Some(z) = r.zeit {
-        b.text(LINKS, 11.0, true, "Tätigkeiten und Zeitaufwand");
+        // Ein gemeinsames Datum steht in der Überschrift statt in jeder Zeile.
+        let ein_tag = e.ein_tag();
+        let links = if ein_tag { LINKS } else { 125.0 };
+        let titel = match e.termine.first() {
+            Some(t) if ein_tag => format!("Termin am {}", datum_text(datum(&t.datum)?)),
+            _ => "Tätigkeiten und Zeitaufwand".into(),
+        };
+        b.text(LINKS, 11.0, true, &titel);
         b.y += 18.0;
-        zeiten_kopf(&mut b);
+        zeiten_kopf(&mut b, ein_tag);
         for t in &e.termine {
             let zeilen = b.umbruch(&t.text, 9.0, false, 340.0);
             if b.platz(zeilen.len() as f32 * 12.0) {
-                zeiten_kopf(&mut b);
+                zeiten_kopf(&mut b, ein_tag);
             }
-            b.text(LINKS, 9.0, false, &datum_text(datum(&t.datum)?));
+            if !ein_tag {
+                b.text(LINKS, 9.0, false, &datum_text(datum(&t.datum)?));
+            }
             b.rechts(RECHTS, 9.0, false, &zeit_text(minuten(&t.arbeit)?));
             for zeile in zeilen {
-                b.text(125.0, 9.0, false, &zeile);
+                b.text(links, 9.0, false, &zeile);
                 b.y += 12.0;
             }
             b.y += 2.0;
         }
-        b.platz(75.0);
+        let fahrt = b.umbruch(e.fahrt_text(), 9.0, false, 340.0);
+        b.platz(65.0 + 12.0 * fahrt.len() as f32);
         let fahrzeit = minuten(&e.fahrzeit)?;
         if fahrzeit > 0 {
-            b.text(125.0, 9.0, false, "Fahrzeit (Hin- und Rückfahrt)");
             b.rechts(RECHTS, 9.0, false, &zeit_text(fahrzeit));
-            b.y += 14.0;
+            for zeile in fahrt {
+                b.text(links, 9.0, false, &zeile);
+                b.y += 12.0;
+            }
+            b.y += 2.0;
         }
         b.y -= 6.0;
         b.linie();

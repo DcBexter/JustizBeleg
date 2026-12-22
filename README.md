@@ -15,14 +15,16 @@ Unter [Releases](../../releases/latest), eine Installation ist nicht nötig:
 
 1. Beim ersten Start führt ein kurzer Assistent durch Anschrift, Steuernummer, IBAN, Stundensatz und Rechnungsordner. Er lässt sich überspringen, alles steht später unter **Meine Daten**.
 2. **Rechnung schreiben:** Empfänger auswählen oder neu anlegen. Unter **Empfänger** stehen alle gespeicherten.
-3. **Tätigkeiten** mit Dauer eintragen, auf die Minute genau.
+3. **Datum des Termins** aus dem Kalender wählen oder eintippen, dann die **Tätigkeiten** mit Dauer eintragen, auf die Minute genau.
 4. **Fahrt und Auslagen** hinzufügen: Fahrzeit, Fahrkarten, Kilometergeld, Sonstiges.
 5. Mit JVEG angeben, ob es der letzte Termin in der Sache ist.
 6. Unten steht laufend der Betrag. **Rechnung erstellen** speichert die Rechnung und bietet an, sie anzusehen.
 
 Die Schriftgröße lässt sich oben im Menüband ändern.
 
-Die nächste Rechnungsnummer schlägt das Programm selbst vor.
+Die Rechnungsnummer zählt von selbst weiter, etwa 2027-001, 2027-002, und beginnt im neuen Jahr wieder bei 1. Sie lässt sich überschreiben, danach geht es mit der eigenen Nummer weiter.
+
+Fehlt beim Erstellen noch etwas, sind die Felder rot markiert.
 
 Unter **Meine Rechnungen** stehen alle Rechnungen aus dem Rechnungsordner. Welcher Ordner das ist, lässt sich unter **Meine Daten** auswählen. Dort lässt sich jede ansehen, als **Vorlage** für eine neue übernehmen oder **ändern**. Ändern ersetzt die vorhandenen Dateien und ist deshalb nur für Rechnungen gedacht, die noch nicht verschickt sind.
 
