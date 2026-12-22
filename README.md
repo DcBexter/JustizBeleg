@@ -1,5 +1,10 @@
 <h1><img src="assets/logo.svg" alt="JustizBeleg" width="420"></h1>
 
+[![Version](https://img.shields.io/github/v/release/DcBexter/JustizBeleg?label=Version)](../../releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/DcBexter/JustizBeleg/release.yml?branch=main&label=Build)](../../actions/workflows/release.yml)
+[![Sicherheit](https://sonarcloud.io/api/project_badges/measure?project=DcBexter_JustizBeleg&metric=security_rating)](https://sonarcloud.io/summary/overall?id=DcBexter_JustizBeleg)
+[![Downloads](https://img.shields.io/github/downloads/DcBexter/JustizBeleg/total?label=Downloads)](../../releases)
+
 **[ZUGFeRD](https://www.ferd-net.de/standards/zugferd) und [XRechnung](https://xeinkauf.de/xrechnung/) einfach erstellen, inklusive Abrechnung nach [JVEG](https://www.gesetze-im-internet.de/jveg/)**
 
 Schreibt [E-Rechnungen](https://e-rechnung-bund.de/e-rechnung/) für Sachverständige, Dolmetscher und alle anderen, die nach Zeit abrechnen. Kostenlos und ohne Anmeldung.
