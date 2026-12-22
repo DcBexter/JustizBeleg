@@ -498,50 +498,44 @@ fn suchfeld(ui: &mut egui::Ui, suche: &mut String, hinweis: &str) {
 /// Textfeld mit Auswahlliste, die beim Tippen kürzer wird. Die Eingabetaste nimmt den obersten Treffer.
 fn empfaenger_wahl(ui: &mut egui::Ui, suche: &mut String, alle: &[Gericht], wahl: &mut Gericht, streng: bool) {
     use egui::{Popup, PopupCloseBehavior, SetOpenCommand};
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let fehler = fehlt(streng, &wahl.name, None);
-        // Rechts bleibt Platz für die Schaltfläche.
-        let breite = ui.available_width() - 58.0;
-        let r = feld(ui, suche, "Auswählen oder Namen eintippen …", breite, fehler);
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Empfänger suchen"));
-        let treffer: Vec<&Gericht> = alle.iter().filter(|g| passt(&empfaenger_text(g), suche)).collect();
-        let eingabe = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if eingabe && !suche.trim().is_empty() && let Some(g) = treffer.first() {
-            *wahl = (*g).clone();
-            suche.clear();
+    let fehler = fehlt(streng, &wahl.name, None);
+    let breite = ui.available_width();
+    let r = feld(ui, suche, "Auswählen oder Namen eintippen …", breite, fehler);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Empfänger suchen"));
+    let treffer: Vec<&Gericht> = alle.iter().filter(|g| passt(&empfaenger_text(g), suche)).collect();
+    let eingabe = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if eingabe && !suche.trim().is_empty() && let Some(g) = treffer.first() {
+        *wahl = (*g).clone();
+        suche.clear();
+    }
+    let befehl = if r.clicked() || r.changed() {
+        Some(SetOpenCommand::Bool(true))
+    } else if eingabe {
+        Some(SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+    let offen = Popup::from_response(&r).id(r.id.with("liste")).open_memory(befehl).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        ui.set_width(breite - ui.spacing().menu_margin.sum().x);
+        if treffer.is_empty() {
+            ui.label("Kein gespeicherter Empfänger passt dazu.");
         }
-        let befehl = if symbolknopf(ui, symbol::PFEIL, "Empfänger auswählen").clicked() {
-            Some(SetOpenCommand::Toggle)
-        } else if r.clicked() || r.changed() {
-            Some(SetOpenCommand::Bool(true))
-        } else if eingabe {
-            Some(SetOpenCommand::Bool(false))
-        } else {
-            None
-        };
-        let offen = Popup::from_response(&r).id(r.id.with("liste")).open_memory(befehl).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            ui.set_width(breite);
-            if treffer.is_empty() {
-                ui.label("Kein gespeicherter Empfänger passt dazu.");
-            }
-            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-                    for g in treffer {
-                        if ui.selectable_label(g == wahl, format!("{} ({})", g.name, g.ort)).clicked() {
-                            *wahl = g.clone();
-                            suche.clear();
-                            ui.close();
-                        }
+        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+            ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+                for g in treffer {
+                    if ui.selectable_label(g == wahl, format!("{} ({})", g.name, g.ort)).clicked() {
+                        *wahl = g.clone();
+                        suche.clear();
+                        ui.close();
                     }
-                });
+                }
             });
         });
-        // Ohne Auswahl soll kein Suchtext stehen bleiben, der wie ein Empfänger aussieht.
-        if offen.is_none() && !r.has_focus() {
-            suche.clear();
-        }
     });
+    // Ohne Auswahl soll kein Suchtext stehen bleiben, der wie ein Empfänger aussieht.
+    if offen.is_none() && !r.has_focus() {
+        suche.clear();
+    }
 }
 
 fn empfaenger_text(g: &Gericht) -> String {
