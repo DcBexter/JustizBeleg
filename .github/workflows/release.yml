@@ -47,6 +47,7 @@ jobs:
             cp target/release/erechnung.exe dist/ERechnung.exe
           else
             tar -czf dist/ERechnung-linux-x86_64.tar.gz -C target/release erechnung
+            python3 .github/lizenzen.py > dist/LIZENZEN-DRITTER.txt
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -65,7 +66,8 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      # Läuft erst, wenn die Variable SIGNPATH_ORGANIZATION_ID gesetzt ist, siehe CONTRIBUTING.md.
+      # Läuft erst, wenn die Variable SIGNPATH_ORGANIZATION_ID gesetzt ist. Dazu gehören die
+      # Variablen SIGNPATH_PROJECT_SLUG und SIGNPATH_POLICY_SLUG und das Secret SIGNPATH_API_TOKEN (Recht „Submitter“).
       - name: Windows-Programm für die Signatur heraussuchen
         id: unsigniert
         if: vars.SIGNPATH_ORGANIZATION_ID != ''

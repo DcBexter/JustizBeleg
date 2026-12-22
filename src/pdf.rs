@@ -193,29 +193,20 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
         b.text(LINKS, 11.0, true, &titel);
         b.y += 18.0;
         zeiten_kopf(&mut b, ein_tag);
+        let mut zeiten = vec![];
         for t in &e.termine {
-            let zeilen = b.umbruch(&t.text, 9.0, false, 340.0);
+            zeiten.push((datum_text(datum(&t.datum)?), &t.text, minuten(&t.arbeit)?));
+        }
+        for a in &e.auslagen {
+            zeiten.push((String::new(), &a.text, minuten(&a.zeit)?));
+        }
+        for (tag, text, zeit) in zeiten.into_iter().filter(|z| z.2 > 0) {
+            let zeilen = b.umbruch(text, 9.0, false, 340.0);
             if b.platz(zeilen.len() as f32 * 12.0) {
                 zeiten_kopf(&mut b, ein_tag);
             }
             if !ein_tag {
-                b.text(LINKS, 9.0, false, &datum_text(datum(&t.datum)?));
-            }
-            b.rechts(RECHTS, 9.0, false, &zeit_text(minuten(&t.arbeit)?));
-            for zeile in zeilen {
-                b.text(links, 9.0, false, &zeile);
-                b.y += 12.0;
-            }
-            b.y += 2.0;
-        }
-        for a in &e.auslagen {
-            let zeit = minuten(&a.zeit)?;
-            if zeit == 0 {
-                continue;
-            }
-            let zeilen = b.umbruch(&a.text, 9.0, false, 340.0);
-            if b.platz(zeilen.len() as f32 * 12.0) {
-                zeiten_kopf(&mut b, ein_tag);
+                b.text(LINKS, 9.0, false, &tag);
             }
             b.rechts(RECHTS, 9.0, false, &zeit_text(zeit));
             for zeile in zeilen {

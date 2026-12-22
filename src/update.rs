@@ -42,7 +42,7 @@ pub fn ist_neuer(version: &str, als: &str) -> bool {
 fn holen(url: &str, minuten: u64) -> Result<Vec<u8>, String> {
     use ureq::tls::{RootCerts, TlsConfig};
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(!cfg!(debug_assertions))
+        .https_only(true)
         .timeout_global(Some(Duration::from_secs(minuten * 60)))
         .user_agent(concat!("ERechnung/", env!("CARGO_PKG_VERSION")))
         // Zertifikate des Systems, sonst scheitert es hinter Virenscannern, die HTTPS mitlesen.
@@ -58,10 +58,7 @@ fn holen(url: &str, minuten: u64) -> Result<Vec<u8>, String> {
 }
 
 fn neuestes() -> Result<Release, String> {
-    let url = match std::env::var("ERECHNUNG_UPDATE_URL") {
-        Ok(test) if cfg!(debug_assertions) => test,
-        _ => format!("{}/releases/latest", REPO.replace("https://github.com/", "https://api.github.com/repos/")),
-    };
+    let url = format!("{}/releases/latest", REPO.replace("https://github.com/", "https://api.github.com/repos/"));
     serde_json::from_slice(&holen(&url, 1)?).map_err(|f| format!("Unerwartete Antwort von GitHub: {f}"))
 }
 

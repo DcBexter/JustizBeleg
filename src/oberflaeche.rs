@@ -51,6 +51,19 @@ struct Eintrag {
     betrag: String,
 }
 
+impl Eintrag {
+    /// Alles, was die Zeile zeigt, für die Suche.
+    fn text(&self) -> String {
+        match &self.eingabe {
+            // Der Betrag auch ohne Tausenderpunkt
+            Some(e) => format!("{} {} {} {} {}", e.nummer, e.datum, e.gericht.name, self.betrag, self.betrag.replace('.', "")),
+            None => format!("{} {FREMD}", self.pdf.file_stem().unwrap_or_default().to_string_lossy()),
+        }
+    }
+}
+
+const FREMD: &str = "nicht mit diesem Programm erstellt";
+
 /// Was nach der Rückfrage zu einer angefangenen Rechnung passieren soll.
 #[derive(Clone)]
 enum Danach {
@@ -99,6 +112,8 @@ struct App {
     /// PDF der Rechnung im Formular, falls es sie schon gibt. Speichern ersetzt sie dann.
     vorhanden: Option<PathBuf>,
     liste: Vec<Eintrag>,
+    /// Suchtext der gerade offenen Seite
+    suche: String,
     dialog: Option<Dialog>,
     /// Der Dialog wird zum ersten Mal gezeigt: Die wichtigste Schaltfläche bekommt den Fokus.
     dialog_neu: bool,
@@ -273,10 +288,10 @@ fn bandgruppe(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)
 /// Textfeld mit rotem Rahmen und Erklärung, sobald etwas Falsches darin steht.
 fn feld(ui: &mut egui::Ui, wert: &mut String, hinweis: &str, breite: f32, fehler: Option<String>) -> egui::Response {
     ui.scope(|ui| {
-        if fehler.is_some() {
+        let rot = fehler.is_some();
+        if rot {
             ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(2.0, ROT);
         }
-        let rot = fehler.is_some();
         // Feste Größe: In Tabellen würde das Feld sonst auf die Breite der Überschrift schrumpfen.
         let r = ui.add_sized([breite, 38.0], egui::TextEdit::singleline(wert).hint_text(RichText::new(hinweis).color(Color32::from_gray(105))).align(egui::Align2::LEFT_CENTER));
         if rot {
@@ -462,6 +477,77 @@ fn steuer_text(enthalten: u32, ust: u32) -> String {
     }
 }
 
+/// Jedes Wort muss vorkommen, Groß- und Kleinschreibung ist egal.
+fn passt(text: &str, suche: &str) -> bool {
+    let text = text.to_lowercase();
+    suche.to_lowercase().split_whitespace().all(|wort| text.contains(wort))
+}
+
+/// Filtert die Liste darunter schon beim Tippen.
+fn suchfeld(ui: &mut egui::Ui, suche: &mut String, hinweis: &str) {
+    ui.horizontal(|ui| {
+        let l = ui.label("Suchen");
+        feld(ui, suche, hinweis, 420.0, None).labelled_by(l.id);
+        if !suche.is_empty() && knopf(ui, "Alle zeigen").clicked() {
+            suche.clear();
+        }
+    });
+    ui.add_space(8.0);
+}
+
+/// Textfeld mit Auswahlliste, die beim Tippen kürzer wird. Die Eingabetaste nimmt den obersten Treffer.
+fn empfaenger_wahl(ui: &mut egui::Ui, suche: &mut String, alle: &[Gericht], wahl: &mut Gericht, streng: bool) {
+    use egui::{Popup, PopupCloseBehavior, SetOpenCommand};
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let fehler = fehlt(streng, &wahl.name, None);
+        // Rechts bleibt Platz für die Schaltfläche.
+        let breite = ui.available_width() - 58.0;
+        let r = feld(ui, suche, "Auswählen oder Namen eintippen …", breite, fehler);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Empfänger suchen"));
+        let treffer: Vec<&Gericht> = alle.iter().filter(|g| passt(&empfaenger_text(g), suche)).collect();
+        let eingabe = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if eingabe && !suche.trim().is_empty() && let Some(g) = treffer.first() {
+            *wahl = (*g).clone();
+            suche.clear();
+        }
+        let befehl = if symbolknopf(ui, symbol::PFEIL, "Empfänger auswählen").clicked() {
+            Some(SetOpenCommand::Toggle)
+        } else if r.clicked() || r.changed() {
+            Some(SetOpenCommand::Bool(true))
+        } else if eingabe {
+            Some(SetOpenCommand::Bool(false))
+        } else {
+            None
+        };
+        let offen = Popup::from_response(&r).id(r.id.with("liste")).open_memory(befehl).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_width(breite);
+            if treffer.is_empty() {
+                ui.label("Kein gespeicherter Empfänger passt dazu.");
+            }
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+                    for g in treffer {
+                        if ui.selectable_label(g == wahl, format!("{} ({})", g.name, g.ort)).clicked() {
+                            *wahl = g.clone();
+                            suche.clear();
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        });
+        // Ohne Auswahl soll kein Suchtext stehen bleiben, der wie ein Empfänger aussieht.
+        if offen.is_none() && !r.has_focus() {
+            suche.clear();
+        }
+    });
+}
+
+fn empfaenger_text(g: &Gericht) -> String {
+    format!("{} {} {}", g.name, anschrift(g), g.leitweg_id)
+}
+
 fn anschrift(g: &Gericht) -> String {
     format!("{}, {} {}", g.strasse.trim(), g.plz.trim(), g.ort.trim())
 }
@@ -562,6 +648,7 @@ impl App {
             self.liste = liste_laden(Path::new(self.s.ordner.trim()));
         }
         self.seite = seite;
+        self.suche.clear();
         self.status.clear();
         self.daten_sichern();
     }
@@ -814,16 +901,10 @@ impl App {
                 if self.s.gerichte.is_empty() && e.gericht.name.is_empty() {
                     ui.label("Es ist noch kein Empfänger gespeichert.");
                 } else {
-                    let text = if e.gericht.name.is_empty() { "Bitte auswählen …" } else { &e.gericht.name }.to_string();
-                    egui::ComboBox::from_id_salt("empfaenger").selected_text(text).width(ui.available_width() - 10.0).show_ui(ui, |ui| {
-                        for g in &self.s.gerichte {
-                            if ui.selectable_label(*g == e.gericht, format!("{} ({})", g.name, g.ort)).clicked() {
-                                e.gericht = g.clone();
-                            }
-                        }
-                    });
+                    empfaenger_wahl(ui, &mut self.suche, &self.s.gerichte, &mut e.gericht, streng);
                     if !e.gericht.name.is_empty() {
                         ui.add_space(4.0);
+                        ui.label(fett(&e.gericht.name, 17.0));
                         ui.label(&e.gericht.strasse);
                         ui.label(format!("{} {}", e.gericht.plz, e.gericht.ort));
                         if !e.gericht.leitweg_id.is_empty() {
@@ -1001,12 +1082,18 @@ impl App {
                 ui.label("Hier erscheinen alle Rechnungen, sobald die erste erstellt ist.");
                 return;
             }
+            suchfeld(ui, &mut self.suche, "Nummer, Datum, Empfänger oder Betrag");
+            let treffer: Vec<&Eintrag> = self.liste.iter().filter(|x| passt(&x.text(), &self.suche)).collect();
+            if treffer.is_empty() {
+                ui.label(format!("Keine Rechnung passt zu „{}“.", self.suche.trim()));
+                return;
+            }
             egui::Grid::new("liste").num_columns(7).striped(true).spacing([18.0, 10.0]).show(ui, |ui| {
                 for k in ["Nummer", "Datum", "Empfänger", "Betrag"] {
                     ui.label(fett(k, 16.0));
                 }
                 ui.end_row();
-                for x in &self.liste {
+                for x in treffer {
                     match &x.eingabe {
                         Some(e) => {
                             ui.label(&e.nummer);
@@ -1019,7 +1106,7 @@ impl App {
                         None => {
                             ui.label(x.pdf.file_stem().unwrap_or_default().to_string_lossy());
                             ui.label("");
-                            hinweis(ui, "nicht mit diesem Programm erstellt");
+                            hinweis(ui, FREMD);
                         }
                     }
                     ui.label(&x.betrag);
@@ -1058,9 +1145,16 @@ impl App {
         karte(ui, "Gespeicherte Empfänger", |ui| {
             if self.s.gerichte.is_empty() {
                 ui.label("Es ist noch kein Empfänger gespeichert. Hier stehen später alle Gerichte, Behörden und Firmen, an die Rechnungen gehen.");
+            } else {
+                suchfeld(ui, &mut self.suche, "Name, Anschrift oder Leitweg-ID");
+            }
+            let treffer: Vec<(usize, &Gericht)> = self.s.gerichte.iter().enumerate()
+                .filter(|(_, g)| passt(&empfaenger_text(g), &self.suche)).collect();
+            if treffer.is_empty() && !self.suche.is_empty() {
+                ui.label(format!("Kein Empfänger passt zu „{}“.", self.suche.trim()));
             }
             egui::Grid::new("empfaenger").num_columns(5).striped(true).spacing([18.0, 12.0]).show(ui, |ui| {
-                for (i, g) in self.s.gerichte.iter().enumerate() {
+                for (i, g) in treffer {
                     ui.vertical(|ui| {
                         // Sonst bricht die Tabelle den Text auf Spaltenbreite um.
                         ui.set_width(430.0);
@@ -1247,6 +1341,20 @@ impl App {
         }
     }
 
+    fn fuss_daten(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if hauptknopf(ui, "Speichern").clicked() {
+                self.daten_uebernehmen();
+                self.status = "Gespeichert.".into();
+                self.daten_sichern();
+            }
+            if knopf(ui, "Weiter zur Rechnung").clicked() {
+                self.gehe_zu(Seite::Rechnung);
+            }
+            ui.label(RichText::new(&self.status).color(GRUEN));
+        });
+    }
+
     /// Zeigt den Dialog. Liefert `false`, wenn er geschlossen werden soll.
     fn dialog_inhalt(&mut self, ui: &mut egui::Ui, d: &mut Dialog, neu: bool) -> bool {
         let mut offen = true;
@@ -1395,7 +1503,7 @@ impl App {
                                 fehler.push(format!("{name} fehlt noch."));
                             }
                         }
-                        if ist_belegt(&g.leitweg_id) && !leitweg_ok(&g.leitweg_id) {
+                        if !g.leitweg_id.trim().is_empty() && !leitweg_ok(&g.leitweg_id) {
                             fehler.push("Die Leitweg-ID enthält einen Tippfehler.".into());
                         }
                         if fehler.is_empty() {
@@ -1443,6 +1551,7 @@ impl App {
                         ("Entwickelt von", "Milan Burgmann (DcBexter)", "https://github.com/DcBexter".to_string()),
                         ("Quelltext", update::REPO, update::REPO.to_string()),
                         ("Fehler melden", "Auf GitHub", format!("{}/issues", update::REPO)),
+                        ("Bibliotheken", "Lizenztexte herunterladen", format!("{}/releases/latest/download/LIZENZEN-DRITTER.txt", update::REPO)),
                     ] {
                         ui.label(was);
                         if ui.link(RichText::new(text).color(BLAU).underline()).clicked() {
@@ -1544,10 +1653,6 @@ impl App {
     }
 }
 
-fn ist_belegt(s: &str) -> bool {
-    !s.trim().is_empty()
-}
-
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, fenster: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -1576,23 +1681,12 @@ impl eframe::App for App {
                 egui::ScrollArea::horizontal().show(ui, |ui| self.menueband(ui));
             });
         }
-        match self.seite {
-            Seite::Einrichtung => _ = egui::Panel::bottom("fuss").frame(leiste(Color32::WHITE)).show(ui, |ui| self.fuss_einrichtung(ui)),
-            Seite::Rechnung => _ = egui::Panel::bottom("fuss").frame(leiste(Color32::WHITE)).show(ui, |ui| self.fuss_rechnung(ui)),
-            Seite::Daten => _ = egui::Panel::bottom("fuss").frame(leiste(Color32::WHITE)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if hauptknopf(ui, "Speichern").clicked() {
-                        self.daten_uebernehmen();
-                        self.status = "Gespeichert.".into();
-                        self.daten_sichern();
-                    }
-                    if knopf(ui, "Weiter zur Rechnung").clicked() {
-                        self.gehe_zu(Seite::Rechnung);
-                    }
-                    ui.label(RichText::new(&self.status).color(GRUEN));
-                });
-            }),
-            _ => {}
+        if !matches!(self.seite, Seite::Liste | Seite::Empfaenger) {
+            egui::Panel::bottom("fuss").frame(leiste(Color32::WHITE)).show(ui, |ui| match self.seite {
+                Seite::Einrichtung => self.fuss_einrichtung(ui),
+                Seite::Rechnung => self.fuss_rechnung(ui),
+                _ => self.fuss_daten(ui),
+            });
         }
         egui::CentralPanel::default().frame(leiste(HINTERGRUND).inner_margin(16)).show(ui, |ui| {
             let blaettern = std::mem::take(&mut self.blaettern);
@@ -1667,11 +1761,9 @@ pub fn starten() -> eframe::Result {
     update::aufraeumen();
     let symbol = eframe::icon_data::from_png_bytes(include_bytes!("../assets/symbol.png")).unwrap_or_default();
     let logo = egui::ColorImage::from_rgba_unmultiplied([symbol.width as usize, symbol.height as usize], &symbol.rgba);
-    // Für automatische Tests: Das Fenster soll niemandem beim Tippen dazwischenkommen.
-    let aktiv = !(cfg!(debug_assertions) && std::env::var_os("ERECHNUNG_OHNE_FOKUS").is_some());
     let optionen = eframe::NativeOptions {
         centered: true,
-        viewport: egui::ViewportBuilder::default().with_inner_size([1600.0, 900.0]).with_min_inner_size([760.0, 520.0]).with_icon(symbol).with_active(aktiv),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1600.0, 900.0]).with_min_inner_size([760.0, 520.0]).with_icon(symbol),
         ..Default::default()
     };
     eframe::run_native(NAME, optionen, Box::new(|cc| {
@@ -1729,6 +1821,7 @@ pub fn starten() -> eframe::Result {
             schritt: 0,
             vorhanden: None,
             liste: liste_laden(Path::new(s.ordner.trim())),
+            suche: String::new(),
             dialog: None,
             dialog_neu: false,
             status: String::new(),
@@ -1758,6 +1851,18 @@ pub fn starten() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suche_in_der_liste() {
+        let (_, e) = beispiel();
+        let x = Eintrag { pdf: "Rechnung_2027-001.pdf".into(), eingabe: Some(e), betrag: "1.387,58 €".into() };
+        for ja in ["", "  ", "2027-0", "20.01", "landgericht", "MUSTERSTÄDT", "1.387", "1387,58", "land 2027"] {
+            assert!(passt(&x.text(), ja), "{ja}");
+        }
+        assert!(!passt(&x.text(), "amtsgericht") && !passt(&x.text(), "land 2026"));
+        let fremd = Eintrag { pdf: "Scan 12.pdf".into(), eingabe: None, betrag: String::new() };
+        assert!(passt(&fremd.text(), "scan") && !passt(&fremd.text(), "2027"));
+    }
 
     #[test]
     fn kalenderblatt() {

@@ -26,7 +26,7 @@ Die Rechnungsnummer zählt von selbst weiter, etwa 2027-001, 2027-002, und begin
 
 Fehlt beim Erstellen noch etwas, sind die Felder rot markiert.
 
-Unter **Meine Rechnungen** stehen alle Rechnungen aus dem Rechnungsordner. Welcher Ordner das ist, lässt sich unter **Meine Daten** auswählen. Dort lässt sich jede ansehen, als **Vorlage** für eine neue übernehmen oder **ändern**. Ändern ersetzt die vorhandenen Dateien und ist deshalb nur für Rechnungen gedacht, die noch nicht verschickt sind.
+Unter **Meine Rechnungen** stehen alle Rechnungen aus dem Rechnungsordner, mit einer Suche nach Nummer, Datum, Empfänger und Betrag. Welcher Ordner das ist, lässt sich unter **Meine Daten** auswählen. Dort lässt sich jede ansehen, als **Vorlage** für eine neue übernehmen oder **ändern**. Ändern ersetzt die vorhandenen Dateien und ist deshalb nur für Rechnungen gedacht, die noch nicht verschickt sind.
 
 ## Welche Datei verschicken?
 
@@ -61,4 +61,4 @@ Alle Angaben und Rechnungen bleiben auf dem eigenen Computer. Ins Internet geht 
 
 ---
 
-Open Source unter der [MIT-Lizenz](LICENSE). Mitentwickeln: [CONTRIBUTING.md](CONTRIBUTING.md)
+Open Source unter der [MIT-Lizenz](LICENSE). Lizenzen der verwendeten Bibliotheken und Schriften: [LIZENZEN-DRITTER.txt](../../releases/latest/download/LIZENZEN-DRITTER.txt)

@@ -224,23 +224,19 @@ pub fn zahl(s: &str) -> Result<Decimal, String> {
     if d > Decimal::ZERO { Ok(d) } else { Err(format!("„{s}“ muss größer als 0 sein")) }
 }
 
-/// 1234.5 → „1.234,50“; mindestens `stellen` Nachkommastellen.
-pub fn zahl_text(d: Decimal, stellen: usize) -> String {
-    let s = d.normalize().to_string();
-    let (ganz, dez) = s.split_once('.').unwrap_or((&s, ""));
+/// 1234.5 → „1.234,50 €“. Ein Stundensatz darf mehr als zwei Nachkommastellen haben.
+pub fn euro(d: Decimal) -> String {
+    let d = d.normalize();
+    let s = format!("{d:.*}", d.scale().max(2) as usize);
+    let (ganz, dez) = s.split_once('.').unwrap_or((&s, "00"));
     let mut aus = String::new();
     for (i, c) in ganz.chars().enumerate() {
-        if i > 0 && (ganz.len() - i) % 3 == 0 {
+        if i > 0 && (ganz.len() - i).is_multiple_of(3) {
             aus.push('.');
         }
         aus.push(c);
     }
-    let dez = format!("{dez:0<stellen$}");
-    if dez.is_empty() { aus } else { format!("{aus},{dez}") }
-}
-
-pub fn euro(d: Decimal) -> String {
-    format!("{} €", zahl_text(d, 2))
+    format!("{aus},{dez} €")
 }
 
 /// § 8 Abs. 2 JVEG: Nur die letzte angefangene Stunde der *gesamten* Zeit wird gerundet:
@@ -308,7 +304,7 @@ pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
         }
         // Glatte halbe Stunden als Stunden, sonst minutengenau: 55/60 Std. wäre nicht exakt darstellbar.
         let min = Decimal::from(z.abgerechnet);
-        let glatt = z.abgerechnet % 30 == 0;
+        let glatt = z.abgerechnet.is_multiple_of(30);
         positionen.push(Position {
             name: if e.jveg { "Honorar nach Zeitaufwand (§ 9 JVEG)" } else { "Honorar nach Zeitaufwand" }.into(),
             detail: details.join("; "),
@@ -406,7 +402,6 @@ pub fn leitweg_ok(s: &str) -> bool {
     (2..=3).contains(&teile.len()) && teile.last().is_some_and(|p| p.len() == 2) && mod97_ok(&s.replace('-', ""))
 }
 
-/// Alles, was außer den Beträgen für eine gültige E-Rechnung fehlt oder falsch ist.
 pub fn mail_ok(s: &str) -> bool {
     let mail = s.trim();
     mail.split_once('@').is_some_and(|(a, b)| !a.is_empty() && b.contains('.') && !b.contains('@') && !mail.contains(' '))
@@ -416,6 +411,7 @@ pub fn telefon_ok(s: &str) -> bool {
     s.chars().filter(|c| c.is_ascii_digit()).count() >= 3
 }
 
+/// Alles, was außer den Beträgen für eine gültige E-Rechnung fehlt oder falsch ist.
 pub fn maengel(s: &Stammdaten, e: &Eingabe) -> Vec<String> {
     let mut m = vec![];
     let g = &e.gericht;
@@ -735,7 +731,7 @@ mod tests {
             assert!(minuten(falsch).is_err(), "{falsch}");
         }
         assert!(datum("31.02.2027").is_err() && datum("1.1.277").is_err() && datum("1.1.2027") == datum("01.01.27") && datum("1.1.27").is_ok());
-        assert_eq!((zahl_text(dez("1234567.5"), 2), zahl_text(dez("85"), 0)), ("1.234.567,50".into(), "85".into()));
+        assert_eq!([euro(dez("1234567.5")), euro(dez("120.1250")), euro(dez("85"))], ["1.234.567,50 €", "120,125 €", "85,00 €"]);
         for (alt, neu) in [("2027-009", "2027-010"), ("2026-117", "2027-001"), ("2026/R-9", "2027/R-1"), ("117", "118"), ("G 2026-99", "G 2026-100"), ("", "2027-001"), ("abc", "2027-001")] {
             assert_eq!(naechste_nummer(alt, 2027), neu, "{alt}");
         }
