@@ -120,6 +120,8 @@ enum Meldung {
     Gesucht(bool, Result<Option<String>, String>),
     Versionen(Result<Vec<(String, String)>, String>),
     Installiert(Result<PathBuf, String>),
+    /// Die neue Version läuft, dieses Fenster kann zu.
+    Gestartet(Result<(), String>),
 }
 
 struct App {
@@ -148,8 +150,8 @@ struct App {
     ordner_waehlen: bool,
     /// Läuft gerade eine Update-Suche oder Installation?
     hintergrund: Option<mpsc::Receiver<Meldung>>,
-    /// Nach einem Update beim Beenden zu startende Programmdatei.
-    neustart: Option<PathBuf>,
+    /// Die neue Version läuft schon und hat den gespeicherten Stand übernommen.
+    abgeloest: bool,
     logo: egui::TextureHandle,
 }
 
@@ -1105,7 +1107,7 @@ impl App {
         self.zeige(Dialog::Installiert);
     }
 
-    fn meldung_abholen(&mut self) {
+    fn meldung_abholen(&mut self, ctx: &egui::Context) {
         let Some(m) = self.hintergrund.as_ref().and_then(|h| h.try_recv().ok()) else { return };
         self.hintergrund = None;
         match m {
@@ -1137,8 +1139,19 @@ impl App {
                     self.dialog = None;
                     return self.fehler("Update installiert", format!("Es wirkt nach dem nächsten Start. Die angefangene Rechnung bitte vorher fertigstellen, sie ließ sich nicht zwischenspeichern: {f}"));
                 }
-                self.neustart = Some(exe);
+                // Vor dem Start speichern, damit die neue Version den letzten Stand liest.
+                self.daten_sichern();
+                self.dialog = Some(Dialog::Installiert);
+                self.im_hintergrund(ctx, move || Meldung::Gestartet(update::starten(&exe)));
+            }
+            Meldung::Gestartet(Ok(())) => {
+                self.abgeloest = true;
                 self.schliessen = true;
+            }
+            Meldung::Gestartet(Err(f)) => {
+                let _ = std::fs::remove_file(entwurf_datei());
+                self.dialog = None;
+                self.fehler("Die neue Version ließ sich nicht starten", f);
             }
         }
     }
@@ -2092,7 +2105,7 @@ impl eframe::App for App {
         if ctx.global_style().spacing.scroll.bar_width != balken {
             ctx.global_style_mut(|st| st.spacing.scroll.bar_width = balken);
         }
-        self.meldung_abholen();
+        self.meldung_abholen(&ctx);
         if self.dialog.is_none() && self.seite != Seite::Einrichtung {
             self.tasten(&ctx);
         }
@@ -2123,10 +2136,8 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        self.daten_sichern();
-        // Erst nach dem Speichern, damit die neue Version den letzten Stand liest.
-        if let Some(exe) = &self.neustart {
-            let _ = std::process::Command::new(exe).spawn();
+        if !self.abgeloest {
+            self.daten_sichern();
         }
     }
 }
@@ -2217,7 +2228,7 @@ fn app_laden(ctx: &egui::Context) -> App {
         ordner_waehlen: false,
         blaettern: 0.0,
         hintergrund: None,
-        neustart: None,
+        abgeloest: false,
         logo: ctx.load_texture("logo", logo, Default::default()),
         s,
     };
@@ -2236,13 +2247,22 @@ fn app_laden(ctx: &egui::Context) -> App {
 }
 
 pub fn starten() -> eframe::Result {
-    update::aufraeumen();
-    let optionen = eframe::NativeOptions {
+    #[cfg_attr(not(windows), expect(unused_mut))]
+    let mut optionen = eframe::NativeOptions {
         centered: true,
         viewport: egui::ViewportBuilder::default().with_inner_size([1600.0, 900.0]).with_min_inner_size([760.0, 520.0]).with_icon(symbolbild()),
         ..Default::default()
     };
+    // Manche Vulkan-Treiber von Intel stürzen schon beim Start ab. DirectX 12 gehört zu Windows.
+    #[cfg(windows)]
+    if std::env::var_os("WGPU_BACKEND").is_none()
+        && let eframe::egui_wgpu::WgpuSetup::CreateNew(neu) = &mut optionen.wgpu_options.wgpu_setup
+    {
+        neu.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+    }
     eframe::run_native(NAME, optionen, Box::new(|cc| {
+        // Erst hier steht fest, dass die Grafik läuft. Bis dahin wird die vorige Version noch gebraucht.
+        update::aufraeumen();
         aussehen(&cc.egui_ctx);
         Ok(Box::new(app_laden(&cc.egui_ctx)))
     }))

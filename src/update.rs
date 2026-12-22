@@ -146,6 +146,42 @@ fn auspacken(ziel: &Path, daten: &[u8]) -> std::io::Result<()> {
     std::fs::write(ziel, aus.stdout)
 }
 
+/// Startet die neue Version. Virenscanner sperren eine frisch geladene Datei oft noch einige Sekunden.
+/// Startet sie gar nicht, kommt die vorige zurück, sonst stünde man ohne Programm da.
+pub fn starten(exe: &Path) -> Result<(), String> {
+    starten_mit(exe, 15, Duration::from_secs(1)).map_err(|f| match zuruecknehmen(exe) {
+        Ok(()) => format!("Die bisherige Version bleibt installiert. ({f})"),
+        Err(z) => format!("Bitte das Programm neu herunterladen. ({f}; {z})"),
+    })
+}
+
+fn zuruecknehmen(exe: &Path) -> std::io::Result<()> {
+    let alt = mit_endung(exe, ".alt");
+    // Ohne vorige Datei nichts löschen. Die neue kann der Virenscanner schon entfernt haben.
+    std::fs::metadata(&alt)?;
+    let _ = std::fs::remove_file(exe);
+    std::fs::rename(alt, exe)
+}
+
+fn starten_mit(exe: &Path, versuche: u32, pause: Duration) -> Result<(), String> {
+    let mut fehler = String::new();
+    for _ in 0..versuche {
+        match std::process::Command::new(exe).spawn() {
+            Ok(mut kind) => {
+                // Bricht sie gleich wieder ab, soll das alte Fenster offen bleiben.
+                std::thread::sleep(pause * 3);
+                return match kind.try_wait() {
+                    Ok(Some(ende)) if !ende.success() => Err(format!("Das Programm wurde gleich wieder beendet, {ende}")),
+                    _ => Ok(()),
+                };
+            }
+            Err(f) => fehler = f.to_string(),
+        }
+        std::thread::sleep(pause);
+    }
+    Err(fehler)
+}
+
 /// Entfernt die vorige Programmdatei. Direkt nach dem Neustart kann sie noch kurz gesperrt sein.
 pub fn aufraeumen() {
     let Ok(alt) = std::env::current_exe().map(|e| mit_endung(&e, ".alt")) else { return };
@@ -188,6 +224,46 @@ mod tests {
         assert!(ersetzen(&exe, b"<html>").is_err());
         assert_eq!(std::fs::read(&exe).unwrap(), b"alt");
         assert!(!mit_endung(&exe, ".neu").exists());
+        std::fs::remove_file(&exe).unwrap();
+    }
+
+    #[test]
+    fn neustart_meldet_fehler() {
+        assert!(starten_mit(Path::new("gibt-es-nicht-justizbeleg"), 2, Duration::ZERO).is_err());
+        // Startet, endet aber gleich mit einem Fehler.
+        let abbruch = if cfg!(windows) { "where.exe" } else { "false" };
+        assert!(starten_mit(Path::new(abbruch), 1, Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn vorige_version_kommt_zurueck() {
+        let exe = std::env::temp_dir().join(format!("justizbeleg-zurueck-{}", std::process::id()));
+        std::fs::write(&exe, "neu").unwrap();
+        assert!(zuruecknehmen(&exe).is_err() && exe.exists());
+        for neue_da in [true, false] {
+            std::fs::write(mit_endung(&exe, ".alt"), "alt").unwrap();
+            if !neue_da {
+                std::fs::remove_file(&exe).unwrap();
+            }
+            zuruecknehmen(&exe).unwrap();
+            assert_eq!(std::fs::read(&exe).unwrap(), b"alt");
+        }
+        std::fs::remove_file(&exe).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn neustart_wartet_auf_den_virenscanner() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let exe = std::env::temp_dir().join(format!("justizbeleg-gesperrt-{}.exe", std::process::id()));
+        std::fs::copy(Path::new(&std::env::var_os("WINDIR").unwrap()).join("System32/hostname.exe"), &exe).unwrap();
+        let sperre = std::fs::OpenOptions::new().read(true).share_mode(0).open(&exe).unwrap();
+        assert!(starten_mit(&exe, 1, Duration::ZERO).is_err());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(sperre);
+        });
+        assert_eq!(starten_mit(&exe, 50, Duration::from_millis(100)), Ok(()));
         std::fs::remove_file(&exe).unwrap();
     }
 
