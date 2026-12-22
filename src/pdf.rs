@@ -14,7 +14,7 @@ use krilla::text::{Font, TextDirection};
 use krilla::{Document, SerializeSettings};
 
 pub const NORMAL: &[u8] = include_bytes!("../assets/LiberationSans-Regular.ttf");
-const FETT: &[u8] = include_bytes!("../assets/LiberationSans-Bold.ttf");
+pub const FETT: &[u8] = include_bytes!("../assets/LiberationSans-Bold.ttf");
 
 const BREITE: f32 = 595.0;
 const HOEHE: f32 = 842.0;
@@ -104,12 +104,12 @@ fn posten_kopf(b: &mut Blatt) {
     b.y += 14.0;
 }
 
-fn zeiten_kopf(b: &mut Blatt) {
-    b.text(LINKS, 9.0, true, "Datum");
-    b.text(125.0, 9.0, true, "Termin");
-    b.rechts(400.0, 9.0, true, "Fahrzeit");
-    b.rechts(475.0, 9.0, true, "Arbeitszeit");
-    b.rechts(RECHTS, 9.0, true, "Summe");
+fn zeiten_kopf(b: &mut Blatt, ein_tag: bool) {
+    if !ein_tag {
+        b.text(LINKS, 9.0, true, "Datum");
+    }
+    b.text(if ein_tag { LINKS } else { 125.0 }, 9.0, true, "Tätigkeit");
+    b.rechts(RECHTS, 9.0, true, "Std.:Min.");
     b.y += 5.0;
     b.linie();
     b.y += 14.0;
@@ -146,8 +146,12 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
     let zeitraum = if r.von == r.bis { datum_text(r.von) } else { format!("{} – {}", datum_text(r.von), datum_text(r.bis)) };
     let mut daten = vec![
         ("Rechnungsnummer", e.nummer.trim().to_string()), ("Rechnungsdatum", datum_text(r.datum)),
-        ("Leistungszeitraum", zeitraum), ("Aktenzeichen", e.aktenzeichen.trim().into()),
+        ("Leistungszeitraum", zeitraum),
     ];
+    let bezug = e.aktenzeichen.trim();
+    if !bezug.is_empty() {
+        daten.push((if e.jveg { "Aktenzeichen" } else { "Auftrag" }, bezug.into()));
+    }
     if !g.leitweg_id.trim().is_empty() {
         daten.push(("Leitweg-ID", g.leitweg_id.trim().into()));
     }
@@ -169,29 +173,44 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
     b.y = b.y.max(ende_anschrift).max(245.0) + 30.0;
     b.text(LINKS, 15.0, true, "Rechnung");
     b.y += 17.0;
-    for zeile in b.umbruch(&format!("Vergütung nach dem JVEG in der Sache {}", e.aktenzeichen.trim()), 10.0, false, RECHTS - LINKS) {
-        b.text(LINKS, 10.0, false, &zeile);
-        b.y += 13.0;
+    if e.jveg {
+        for zeile in b.umbruch(&format!("Vergütung nach dem JVEG in der Sache {bezug}"), 10.0, false, RECHTS - LINKS) {
+            b.text(LINKS, 10.0, false, &zeile);
+            b.y += 13.0;
+        }
     }
     b.y += 15.0;
 
     // Zeitaufstellung
     if let Some(z) = r.zeit {
-        b.text(LINKS, 11.0, true, "Zeitaufwand (Stunden:Minuten)");
+        // Ein gemeinsames Datum steht in der Überschrift statt in jeder Zeile.
+        let ein_tag = e.ein_tag();
+        let links = if ein_tag { LINKS } else { 125.0 };
+        let titel = match e.termine.first() {
+            Some(t) if ein_tag => format!("Termin am {}", datum_text(datum(&t.datum)?)),
+            _ => "Tätigkeiten und Zeitaufwand".into(),
+        };
+        b.text(LINKS, 11.0, true, &titel);
         b.y += 18.0;
-        zeiten_kopf(&mut b);
+        zeiten_kopf(&mut b, ein_tag);
+        let mut zeiten = vec![];
         for t in &e.termine {
-            let zeilen = b.umbruch(&t.text, 9.0, false, 220.0);
+            zeiten.push((datum_text(datum(&t.datum)?), &t.text, minuten(&t.arbeit)?));
+        }
+        for a in &e.auslagen {
+            zeiten.push((String::new(), &a.text, minuten(&a.zeit)?));
+        }
+        for (tag, text, zeit) in zeiten.into_iter().filter(|z| z.2 > 0) {
+            let zeilen = b.umbruch(text, 9.0, false, 340.0);
             if b.platz(zeilen.len() as f32 * 12.0) {
-                zeiten_kopf(&mut b);
+                zeiten_kopf(&mut b, ein_tag);
             }
-            let (reise, arbeit) = (minuten(&t.reise)?, minuten(&t.arbeit)?);
-            b.text(LINKS, 9.0, false, &datum_text(datum(&t.datum)?));
-            b.rechts(400.0, 9.0, false, &zeit_text(reise));
-            b.rechts(475.0, 9.0, false, &zeit_text(arbeit));
-            b.rechts(RECHTS, 9.0, false, &zeit_text(reise + arbeit));
+            if !ein_tag {
+                b.text(LINKS, 9.0, false, &tag);
+            }
+            b.rechts(RECHTS, 9.0, false, &zeit_text(zeit));
             for zeile in zeilen {
-                b.text(125.0, 9.0, false, &zeile);
+                b.text(links, 9.0, false, &zeile);
                 b.y += 12.0;
             }
             b.y += 2.0;
@@ -201,7 +220,7 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
         b.linie();
         b.y += 14.0;
         let mut summen = vec![("Zeitaufwand gesamt", z.erfasst)];
-        if e.schluss {
+        if e.rundet() {
             if z.bisher > 0 {
                 summen.push(("Bereits in früheren Rechnungen abgerechnet", z.bisher));
             }
@@ -218,7 +237,7 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
 
     // Positionen
     b.platz(70.0);
-    b.text(LINKS, 11.0, true, "Abrechnung");
+    b.text(LINKS, 11.0, true, "Honorar, Fahrtkosten und Auslagen");
     b.y += 18.0;
     posten_kopf(&mut b);
     for p in &r.positionen {
@@ -324,7 +343,7 @@ fn zeichne(seiten: Vec<Vec<Element>>, s: &Stammdaten, e: &Eingabe, r: &Rechnung)
     let mut meta = Metadata::new()
         .title(format!("Rechnung {}", e.nummer.trim()))
         .authors(vec![s.name.trim().into()])
-        .creator("ERechnung".into())
+        .creator("JustizBeleg".into())
         .language("de".into())
         .creation_date(zeitpunkt);
     for (feld, wert, text) in [

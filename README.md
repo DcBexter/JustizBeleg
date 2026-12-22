@@ -1,41 +1,35 @@
-# ERechnung
+<h1><img src="assets/logo.svg" alt="JustizBeleg" width="420"></h1>
 
-Kleines Programm für Gerichtssachverständige: Termine, Zeiten und Fahrtkosten eintragen, E-Rechnung bekommen.
+**[ZUGFeRD](https://www.ferd-net.de/standards/zugferd) und [XRechnung](https://xeinkauf.de/xrechnung/) einfach erstellen, inklusive Abrechnung nach [JVEG](https://www.gesetze-im-internet.de/jveg/)**
 
-## Installation
+Schreibt [E-Rechnungen](https://e-rechnung-bund.de/e-rechnung/) für Sachverständige, Dolmetscher und alle anderen, die nach Zeit abrechnen. Kostenlos und ohne Anmeldung.
 
-Unter [Releases](../../releases/latest) herunterladen, eine Installation ist nicht nötig:
+## Herunterladen
 
-- **Windows:** `ERechnung.exe` starten. Das Programm ist nicht signiert, daher warnt Windows beim ersten Start: „Weitere Informationen“ → „Trotzdem ausführen“.
-- **Linux:** `ERechnung-linux-x86_64.tar.gz` entpacken und `./erechnung` starten.
+- **Windows:** [JustizBeleg.exe](../../releases/latest/download/JustizBeleg.exe) herunterladen und starten. Warnt Windows beim ersten Start: „Weitere Informationen“ → „Trotzdem ausführen“.
+- **Linux:** [JustizBeleg-linux-x86_64.tar.gz](../../releases/latest/download/JustizBeleg-linux-x86_64.tar.gz) entpacken und `./justizbeleg` starten.
 
-## Was es erzeugt
+## So geht’s
 
-- `Rechnung_<Nummer>.pdf`: ZUGFeRD, also ein normales PDF mit eingebetteten Rechnungsdaten
-- `Rechnung_<Nummer>.xml`: dieselben Daten als XRechnung, sobald eine Leitweg-ID eingetragen ist
+1. Beim ersten Start die eigenen Angaben eintragen.
+2. Empfänger, Termin, Tätigkeiten und Auslagen eintragen.
+3. Auf **Rechnung erstellen** klicken und die PDF-Datei verschicken. Sie ist bereits eine vollständige E-Rechnung.
 
-Welches Format und welchen Einreichungsweg das Gericht annimmt, bitte dort erfragen. Das ist je nach Bundesland verschieden.
+Verlangt eine Behörde eine reine XRechnung, beim Empfänger die Leitweg-ID eintragen. Dann entsteht zusätzlich eine XML-Datei, und nur diese wird verschickt.
 
-## Wie gerechnet wird
+## Abrechnung nach JVEG
 
-- **Zeit:** Alle Termine werden minutengenau addiert. Nur wenn der letzte Termin dabei ist, wird die *Gesamtzeit* gerundet (§ 8 Abs. 2 JVEG): eine angefangene Stunde zählt bis 30 Minuten halb, darüber voll.
-- **Teilrechnungen:** Häkchen „Der letzte Termin ist dabei“ entfernen, dann wird nichts gerundet. In der Schlussrechnung die schon abgerechnete Zeit eintragen.
-- **Umsatzsteuer:** Bei Auslagen lässt sich die im Preis enthaltene USt (7 % oder 19 %) herausrechnen. Der Satz auf der Rechnung ist je Auslage wählbar (19 % oder 7 %), das Honorar hat immer 19 %.
+Abgerechnet wird auf die Minute genau. Erst beim letzten Termin wird die Gesamtzeit gerundet, die Zeit aus früheren Rechnungen zum selben Aktenzeichen zählt dabei mit.
 
-Das Programm prüft Rechenweg und Format, ersetzt aber keine Steuerberatung.
+Zum Nachlesen: [§ 8](https://www.gesetze-im-internet.de/jveg/__8.html) Rundung, Reise- und Wartezeit · [§ 9](https://www.gesetze-im-internet.de/jveg/__9.html) Stundensätze · [§ 5](https://www.gesetze-im-internet.de/jveg/__5.html) Fahrtkosten · [§ 7](https://www.gesetze-im-internet.de/jveg/__7.html) und [§ 12](https://www.gesetze-im-internet.de/jveg/__12.html) Auslagen und Umsatzsteuer
 
-## Daten
+## Gut zu wissen
 
-Alles bleibt auf dem eigenen Computer: unter Windows in `%APPDATA%\ERechnung`, unter Linux in `~/.config/ERechnung`.
+- **Nicht möglich:** Rechnungen ohne Umsatzsteuer (etwa Kleinunternehmer), ins Ausland oder in anderen Währungen, Gutschriften und Anzahlungen.
+- **Datenschutz:** Alle Angaben und Rechnungen bleiben auf dem eigenen Computer. Ins Internet geht das Programm nur, um bei GitHub nach Updates zu suchen. Das lässt sich unter **Über** abschalten.
+- **Entfernen:** Programmdatei löschen. Die eigenen Angaben liegen in `%APPDATA%\JustizBeleg`, unter Linux in `~/.config/JustizBeleg`.
+- Privates Projekt, kein Angebot der Justiz und kein Ersatz für eine Steuerberatung.
 
-## Entwicklung
+---
 
-```
-cargo test
-cargo run
-cargo run -- --selftest beispiele   # Beispielrechnungen für Validatoren
-```
-
-Renovate sammelt alle Updates und mergt sie einmal im Monat automatisch, sofern der Build grün ist.
-
-Ein Tag `v*` baut und veröffentlicht ein Release. Die Schrift Liberation Sans steht unter der SIL Open Font License (`assets/`).
+[MIT-Lizenz](LICENSE) · [Lizenzen der Bibliotheken](../../releases/latest/download/LIZENZEN-DRITTER.txt) · [Fehler melden](../../issues)

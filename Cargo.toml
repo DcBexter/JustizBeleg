@@ -1,8 +1,10 @@
 [package]
-name = "erechnung"
+name = "justizbeleg"
 version = "1.0.1"
 edition = "2024"
-description = "E-Rechnungen (ZUGFeRD / XRechnung) für Gerichtssachverständige nach JVEG"
+license = "MIT"
+repository = "https://github.com/DcBexter/JustizBeleg"
+description = "E-Rechnungen (ZUGFeRD / XRechnung) für alle, die nach Zeit abrechnen"
 
 [dependencies]
 chrono = "0.4.46"
@@ -10,10 +12,20 @@ dirs = "7"
 eframe = "0.38.1"
 # Eigene XMP-Felder (für ZUGFeRD Pflicht) sind erst nach 0.8.2 dazugekommen.
 krilla = { git = "https://github.com/LaurenzV/krilla", rev = "8b288fdbc79a672290dbe133789a09bb86d6a87e" }
+rfd = "0.18.0"
 rust_decimal = "1.43"
 rustybuzz = "0.20.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11.3"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1.34"
+
+[package.metadata.winresource]
+ProductName = "JustizBeleg"
+FileDescription = "JustizBeleg"
 
 [profile.release]
 lto = "thin"
