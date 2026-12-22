@@ -1,6 +1,8 @@
-# ERechnung
+<h1><img src="assets/logo.svg" alt="JustizBeleg" width="420"></h1>
 
-E-Rechnungen schreiben, ohne Buchhaltungsprogramm und ohne Abo: Tätigkeiten, Zeiten und Auslagen eintragen, auf „Rechnung erstellen“ klicken, fertig.
+**[ZUGFeRD](https://www.ferd-net.de/standards/zugferd) und [XRechnung](https://xeinkauf.de/xrechnung/) einfach erstellen, inklusive Abrechnung nach [JVEG](https://www.gesetze-im-internet.de/jveg/__8.html)**
+
+[E-Rechnungen](https://e-rechnung-bund.de/e-rechnung/) schreiben, ohne Buchhaltungsprogramm und ohne Abo: Tätigkeiten, Zeiten und Auslagen eintragen, auf „Rechnung erstellen“ klicken, fertig.
 
 Gedacht für alle, die **nach Zeit abrechnen**: Sachverständige, Dolmetscher, Berater, Freiberufler, Dozenten, Handwerker. Wer für Gerichte arbeitet, bekommt die Rundungsregeln des JVEG gleich dazu.
 
@@ -8,8 +10,8 @@ Gedacht für alle, die **nach Zeit abrechnen**: Sachverständige, Dolmetscher, B
 
 Unter [Releases](../../releases/latest), eine Installation ist nicht nötig:
 
-- **Windows:** `ERechnung.exe` starten. Solange das Programm nicht signiert ist, warnt Windows beim ersten Start: „Weitere Informationen“ → „Trotzdem ausführen“.
-- **Linux:** `ERechnung-linux-x86_64.tar.gz` entpacken und `./erechnung` starten.
+- **Windows:** `JustizBeleg.exe` starten. Solange das Programm nicht signiert ist, warnt Windows beim ersten Start: „Weitere Informationen“ → „Trotzdem ausführen“.
+- **Linux:** `JustizBeleg-linux-x86_64.tar.gz` entpacken und `./justizbeleg` starten.
 
 ## So geht’s
 
@@ -41,7 +43,7 @@ Es wird immer nur **eine** der beiden Dateien eingereicht. Welche und auf welche
 
 - **Umsatzsteuer:** Das Honorar hat 19 %. Bei Auslagen ist der Satz je Zeile wählbar (19 % oder 7 %), und im Preis enthaltene USt lässt sich herausrechnen, etwa die 7 % einer Fahrkarte.
 - **Zeit:** Abgerechnet wird auf die Minute genau.
-- **Mit JVEG:** Ist der letzte Termin dabei, wird die *Gesamtzeit* nach § 8 Abs. 2 JVEG gerundet: die letzte angefangene Stunde zählt bis 30 Minuten halb, darüber voll. Kommen noch weitere Termine, bleibt es bei der genauen Zeit. Beim letzten Termin sucht das Programm die früheren Rechnungen zum selben Aktenzeichen im Rechnungsordner und rechnet deren Zeit mit ein.
+- **Mit JVEG:** Ist der letzte Termin dabei, wird die *Gesamtzeit* nach [§ 8 Abs. 2 JVEG](https://www.gesetze-im-internet.de/jveg/__8.html) gerundet: die letzte angefangene Stunde zählt bis 30 Minuten halb, darüber voll. Kommen noch weitere Termine, bleibt es bei der genauen Zeit. Beim letzten Termin sucht das Programm die früheren Rechnungen zum selben Aktenzeichen im Rechnungsordner und rechnet deren Zeit mit ein.
 
 ## Was es nicht kann
 
@@ -49,7 +51,7 @@ Es wird immer nur **eine** der beiden Dateien eingereicht. Welche und auf welche
 - Rechnungen ins Ausland oder in anderen Währungen
 - Gutschriften, Rabatte, Anzahlungen und förmliche Korrekturen schon verschickter Rechnungen
 
-Das Programm ersetzt keine Steuerberatung.
+Das Programm ersetzt keine Steuerberatung. Es ist ein privates Projekt und kein Angebot der Justiz.
 
 ## Updates
 
@@ -57,7 +59,7 @@ Das Programm sucht beim Start nach einer neuen Version, höchstens alle sechs St
 
 ## Datenschutz
 
-Alle Angaben und Rechnungen bleiben auf dem eigenen Computer. Ins Internet geht das Programm nur für Updates: Dabei fragt es GitHub nach der neuesten Version und übermittelt keine Rechnungsdaten. Die Suche beim Start lässt sich unter **Über** abschalten. Die eigenen Angaben und die Eingaben zu jeder Rechnung liegen unter Windows in `%APPDATA%\ERechnung`, unter Linux in `~/.config/ERechnung`.
+Alle Angaben und Rechnungen bleiben auf dem eigenen Computer. Ins Internet geht das Programm nur für Updates: Dabei fragt es GitHub nach der neuesten Version und übermittelt keine Rechnungsdaten. Die Suche beim Start lässt sich unter **Über** abschalten. Die eigenen Angaben und die Eingaben zu jeder Rechnung liegen unter Windows in `%APPDATA%\JustizBeleg`, unter Linux in `~/.config/JustizBeleg`.
 
 ---
 

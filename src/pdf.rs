@@ -343,7 +343,7 @@ fn zeichne(seiten: Vec<Vec<Element>>, s: &Stammdaten, e: &Eingabe, r: &Rechnung)
     let mut meta = Metadata::new()
         .title(format!("Rechnung {}", e.nummer.trim()))
         .authors(vec![s.name.trim().into()])
-        .creator("ERechnung".into())
+        .creator("JustizBeleg".into())
         .language("de".into())
         .creation_date(zeitpunkt);
     for (feld, wert, text) in [

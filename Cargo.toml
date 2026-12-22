@@ -1,9 +1,9 @@
 [package]
-name = "erechnung"
+name = "justizbeleg"
 version = "1.0.1"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/DcBexter/ERechnung"
+repository = "https://github.com/DcBexter/JustizBeleg"
 description = "E-Rechnungen (ZUGFeRD / XRechnung) für alle, die nach Zeit abrechnen"
 
 [dependencies]
@@ -24,8 +24,8 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls", "pla
 winresource = "0.1.34"
 
 [package.metadata.winresource]
-ProductName = "ERechnung"
-FileDescription = "ERechnung"
+ProductName = "JustizBeleg"
+FileDescription = "JustizBeleg"
 
 [profile.release]
 lto = "thin"

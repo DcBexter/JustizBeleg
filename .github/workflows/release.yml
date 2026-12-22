@@ -17,10 +17,10 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            datei: ERechnung.exe
+            datei: JustizBeleg.exe
           # Älteres Ubuntu, damit das Programm auch auf älteren Distributionen läuft
           - os: ubuntu-22.04
-            datei: ERechnung-linux-x86_64.tar.gz
+            datei: JustizBeleg-linux-x86_64.tar.gz
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -32,7 +32,7 @@ jobs:
       - run: cargo build --release --locked
       - name: Beispielrechnungen mit dem fertigen Programm erzeugen
         run: |
-          ./target/release/erechnung --selftest beispiele
+          ./target/release/justizbeleg --selftest beispiele
           test "$(ls beispiele | wc -l)" = 5
       - name: Beispielrechnungen prüfen (ZUGFeRD, XRechnung, PDF/A-3)
         run: |
@@ -44,9 +44,9 @@ jobs:
         run: |
           mkdir dist
           if [ "$RUNNER_OS" = Windows ]; then
-            cp target/release/erechnung.exe dist/ERechnung.exe
+            cp target/release/justizbeleg.exe dist/JustizBeleg.exe
           else
-            tar -czf dist/ERechnung-linux-x86_64.tar.gz -C target/release erechnung
+            tar -czf dist/JustizBeleg-linux-x86_64.tar.gz -C target/release justizbeleg
             python3 .github/lizenzen.py > dist/LIZENZEN-DRITTER.txt
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -72,10 +72,10 @@ jobs:
         id: unsigniert
         if: vars.SIGNPATH_ORGANIZATION_ID != ''
         run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name == "ERechnung.exe") | .id')
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name == "JustizBeleg.exe") | .id')
           test -n "$id"
           echo "id=$id" >> "$GITHUB_OUTPUT"
-          sha256sum dist/ERechnung.exe > unsigniert.sha256
+          sha256sum dist/JustizBeleg.exe > unsigniert.sha256
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Signieren (wartet auf die Freigabe bei SignPath)
@@ -92,6 +92,6 @@ jobs:
       - name: Nur mit neuer, signierter Datei weitermachen
         if: vars.SIGNPATH_ORGANIZATION_ID != ''
         run: "! sha256sum --check --status unsigniert.sha256"
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "ERechnung $GITHUB_REF_NAME" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "JustizBeleg $GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

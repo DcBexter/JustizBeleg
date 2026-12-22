@@ -8,7 +8,7 @@ use std::time::Duration;
 /// `https://github.com/<Besitzer>/<Repo>`
 pub const REPO: &str = env!("CARGO_PKG_REPOSITORY");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const DATEI: &str = if cfg!(windows) { "ERechnung.exe" } else { "ERechnung-linux-x86_64.tar.gz" };
+const DATEI: &str = if cfg!(windows) { "JustizBeleg.exe" } else { "JustizBeleg-linux-x86_64.tar.gz" };
 /// Höchstens alle sechs Stunden von selbst nachsehen.
 const ABSTAND: i64 = 6 * 60 * 60;
 
@@ -44,7 +44,7 @@ fn holen(url: &str, minuten: u64) -> Result<Vec<u8>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
         .timeout_global(Some(Duration::from_secs(minuten * 60)))
-        .user_agent(concat!("ERechnung/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("JustizBeleg/", env!("CARGO_PKG_VERSION")))
         // Zertifikate des Systems, sonst scheitert es hinter Virenscannern, die HTTPS mitlesen.
         .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
         .build()
@@ -119,7 +119,7 @@ fn auspacken(ziel: &Path, daten: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let archiv = mit_endung(ziel, ".tar.gz");
     std::fs::write(&archiv, daten)?;
-    let aus = std::process::Command::new("tar").arg("-xzOf").arg(&archiv).arg("erechnung").output();
+    let aus = std::process::Command::new("tar").arg("-xzOf").arg(&archiv).arg("justizbeleg").output();
     let _ = std::fs::remove_file(&archiv);
     let aus = aus?;
     if !aus.status.success() || !aus.stdout.starts_with(b"\x7fELF") {
@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn fehlschlag_laesst_das_programm_unveraendert() {
-        let exe = std::env::temp_dir().join(format!("erechnung-update-{}", std::process::id()));
+        let exe = std::env::temp_dir().join(format!("justizbeleg-update-{}", std::process::id()));
         std::fs::write(&exe, "alt").unwrap();
         assert!(ersetzen(&exe, b"<html>").is_err());
         assert_eq!(std::fs::read(&exe).unwrap(), b"alt");

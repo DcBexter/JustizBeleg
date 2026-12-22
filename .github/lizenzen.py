@@ -9,7 +9,7 @@ meta = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--f
 texte = {}
 for datei in sorted(pathlib.Path("assets").glob("*LICENSE.txt")):
     texte[datei.read_text("utf-8").strip()] = [datei.name.removesuffix("-LICENSE.txt")]
-print("ERechnung enthält folgende Bibliotheken. Die Lizenztexte stehen darunter.")
+print("JustizBeleg enthält folgende Bibliotheken. Die Lizenztexte stehen darunter.")
 print("Liegt einer Bibliothek kein eigener Text bei, steht er im angegebenen Repository.\n")
 for p in sorted(meta["packages"], key=lambda p: (p["name"], p["version"])):
     if p["id"] in meta["workspace_members"]:

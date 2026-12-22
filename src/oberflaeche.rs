@@ -5,7 +5,7 @@ use eframe::egui::{self, Align2, Color32, FontFamily, FontId, RichText, Sense, S
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
-const NAME: &str = "ERechnung";
+const NAME: &str = "JustizBeleg";
 const ROT: Color32 = Color32::from_rgb(180, 30, 30);
 const GRUEN: Color32 = Color32::from_rgb(15, 105, 45);
 const BLAU: Color32 = Color32::from_rgb(0, 95, 184);
@@ -131,7 +131,7 @@ struct App {
 }
 
 fn datei() -> PathBuf {
-    let ordner = std::env::var_os("ERECHNUNG_DATEN").map(PathBuf::from).or_else(|| dirs::config_dir().map(|d| d.join(NAME)));
+    let ordner = std::env::var_os("JUSTIZBELEG_DATEN").map(PathBuf::from).or_else(|| dirs::config_dir().map(|d| d.join(NAME)));
     ordner.unwrap_or_default().join("daten.json")
 }
 
