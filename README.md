@@ -4,6 +4,7 @@
 [![Build](https://img.shields.io/github/actions/workflow/status/DcBexter/JustizBeleg/release.yml?branch=main&label=Build)](../../actions/workflows/release.yml)
 [![Sicherheit](https://sonarcloud.io/api/project_badges/measure?project=DcBexter_JustizBeleg&metric=security_rating)](https://sonarcloud.io/summary/overall?id=DcBexter_JustizBeleg)
 [![Downloads](https://img.shields.io/github/downloads/DcBexter/JustizBeleg/total?label=Downloads)](../../releases)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-unterst%C3%BCtzen-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/DcBexter)
 
 **[ZUGFeRD](https://www.ferd-net.de/standards/zugferd) und [XRechnung](https://xeinkauf.de/xrechnung/) einfach erstellen, inklusive Abrechnung nach [JVEG](https://www.gesetze-im-internet.de/jveg/)**
 
