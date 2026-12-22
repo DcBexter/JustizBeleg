@@ -1763,94 +1763,105 @@ fn schriften() -> egui::FontDefinitions {
     fonts
 }
 
+fn symbolbild() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/symbol.png")).unwrap_or_default()
+}
+
+fn aussehen(ctx: &egui::Context) {
+    ctx.set_fonts(schriften());
+    ctx.set_theme(egui::Theme::Light);
+    ctx.all_styles_mut(|st| {
+        for f in st.text_styles.values_mut() {
+            f.size = 17.0;
+        }
+        st.spacing.button_padding = vec2(14.0, 6.0);
+        // So hoch wie die Eingabefelder, sonst sitzen Felder nebeneinander nicht auf einer Linie.
+        st.spacing.interact_size.y = 38.0;
+        st.spacing.icon_spacing = 9.0;
+        st.spacing.icon_width = 22.0;
+        st.spacing.icon_width_inner = 13.0;
+        // Breite, immer sichtbare Bildlaufleiste statt der schwebenden.
+        st.spacing.scroll = egui::style::ScrollStyle::solid();
+        st.spacing.scroll.handle_min_length = 60.0;
+        // Dunkler Griff auf hellem Grund
+        st.spacing.scroll.foreground_color = true;
+        let v = &mut st.visuals;
+        v.override_text_color = Some(Color32::from_gray(20));
+        v.hyperlink_color = BLAU;
+        v.selection.bg_fill = HELLBLAU;
+        v.selection.stroke = Stroke::new(2.0, BLAU);
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_gray(105));
+        // Häkchen, Auswahlpunkte und der Griff der Bildlaufleiste
+        v.widgets.inactive.bg_fill = Color32::WHITE;
+        v.widgets.inactive.fg_stroke = Stroke::new(3.0, Color32::from_gray(75));
+        v.widgets.hovered.fg_stroke = Stroke::new(3.0, BLAU);
+        v.widgets.active.fg_stroke = Stroke::new(3.0, BLAU);
+        // Gilt auch für das Element mit Tastaturfokus
+        v.widgets.active.bg_stroke = Stroke::new(3.0, Color32::from_rgb(0, 60, 120));
+        v.widgets.active.bg_fill = Color32::WHITE;
+        v.widgets.active.weak_bg_fill = HELLBLAU;
+        v.widgets.inactive.weak_bg_fill = Color32::from_gray(251);
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, BLAU);
+        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(229, 241, 251);
+    });
+}
+
+fn app_laden(ctx: &egui::Context) -> App {
+    let symbol = symbolbild();
+    let logo = egui::ColorImage::from_rgba_unmultiplied([symbol.width as usize, symbol.height as usize], &symbol.rgba);
+    let (mut s, warnung) = laden(&datei());
+    if !update::ist_neuer(&s.update_version, update::VERSION) {
+        s.update_version.clear();
+    }
+    if s.zoom > 0.0 {
+        ctx.set_zoom_factor(s.zoom);
+    }
+    let e = leere_eingabe(&s);
+    let mut app = App {
+        stand: e.clone(),
+        e,
+        seite: if s.eingerichtet || !s.name.is_empty() { Seite::Rechnung } else { Seite::Einrichtung },
+        bisher_auto: 0,
+        streng: false,
+        schritt: 0,
+        vorhanden: None,
+        liste: liste_laden(Path::new(s.ordner.trim())),
+        suche: String::new(),
+        dialog: None,
+        dialog_neu: false,
+        status: String::new(),
+        schliessen: false,
+        ordner_waehlen: false,
+        blaettern: 0.0,
+        hintergrund: None,
+        neustart: None,
+        logo: ctx.load_texture("logo", logo, Default::default()),
+        s,
+    };
+    if let Some((e, vorhanden)) = std::fs::read(entwurf_datei()).ok().and_then(|t| serde_json::from_slice(&t).ok()) {
+        (app.e, app.vorhanden, app.seite) = (e, vorhanden, Seite::Rechnung);
+        app.status = "Das Programm ist jetzt aktuell. Die angefangene Rechnung ist wieder da.".into();
+        let _ = std::fs::remove_file(entwurf_datei());
+    }
+    if !app.s.ohne_update_suche && update::faellig(app.s.update_geprueft, chrono::Utc::now().timestamp()) {
+        app.update_suchen(ctx, false);
+    }
+    if let Some(w) = warnung {
+        app.fehler("Gespeicherte Angaben nicht lesbar", w);
+    }
+    app
+}
+
 pub fn starten() -> eframe::Result {
     update::aufraeumen();
-    let symbol = eframe::icon_data::from_png_bytes(include_bytes!("../assets/symbol.png")).unwrap_or_default();
-    let logo = egui::ColorImage::from_rgba_unmultiplied([symbol.width as usize, symbol.height as usize], &symbol.rgba);
     let optionen = eframe::NativeOptions {
         centered: true,
-        viewport: egui::ViewportBuilder::default().with_inner_size([1600.0, 900.0]).with_min_inner_size([760.0, 520.0]).with_icon(symbol),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1600.0, 900.0]).with_min_inner_size([760.0, 520.0]).with_icon(symbolbild()),
         ..Default::default()
     };
     eframe::run_native(NAME, optionen, Box::new(|cc| {
-        let ctx = &cc.egui_ctx;
-        ctx.set_fonts(schriften());
-        ctx.set_theme(egui::Theme::Light);
-        ctx.all_styles_mut(|st| {
-            for f in st.text_styles.values_mut() {
-                f.size = 17.0;
-            }
-            st.spacing.button_padding = vec2(14.0, 6.0);
-            // So hoch wie die Eingabefelder, sonst sitzen Felder nebeneinander nicht auf einer Linie.
-            st.spacing.interact_size.y = 38.0;
-            st.spacing.icon_spacing = 9.0;
-            st.spacing.icon_width = 22.0;
-            st.spacing.icon_width_inner = 13.0;
-            // Breite, immer sichtbare Bildlaufleiste statt der schwebenden.
-            st.spacing.scroll = egui::style::ScrollStyle::solid();
-            st.spacing.scroll.handle_min_length = 60.0;
-            // Dunkler Griff auf hellem Grund
-            st.spacing.scroll.foreground_color = true;
-            let v = &mut st.visuals;
-            v.override_text_color = Some(Color32::from_gray(20));
-            v.hyperlink_color = BLAU;
-            v.selection.bg_fill = HELLBLAU;
-            v.selection.stroke = Stroke::new(2.0, BLAU);
-            v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_gray(105));
-            // Häkchen, Auswahlpunkte und der Griff der Bildlaufleiste
-            v.widgets.inactive.bg_fill = Color32::WHITE;
-            v.widgets.inactive.fg_stroke = Stroke::new(3.0, Color32::from_gray(75));
-            v.widgets.hovered.fg_stroke = Stroke::new(3.0, BLAU);
-            v.widgets.active.fg_stroke = Stroke::new(3.0, BLAU);
-            // Gilt auch für das Element mit Tastaturfokus
-            v.widgets.active.bg_stroke = Stroke::new(3.0, Color32::from_rgb(0, 60, 120));
-            v.widgets.active.bg_fill = Color32::WHITE;
-            v.widgets.active.weak_bg_fill = HELLBLAU;
-            v.widgets.inactive.weak_bg_fill = Color32::from_gray(251);
-            v.widgets.hovered.bg_stroke = Stroke::new(1.0, BLAU);
-            v.widgets.hovered.weak_bg_fill = Color32::from_rgb(229, 241, 251);
-        });
-        let (mut s, warnung) = laden(&datei());
-        if !update::ist_neuer(&s.update_version, update::VERSION) {
-            s.update_version.clear();
-        }
-        if s.zoom > 0.0 {
-            ctx.set_zoom_factor(s.zoom);
-        }
-        let e = leere_eingabe(&s);
-        let mut app = App {
-            stand: e.clone(),
-            e,
-            seite: if s.eingerichtet || !s.name.is_empty() { Seite::Rechnung } else { Seite::Einrichtung },
-            bisher_auto: 0,
-            streng: false,
-            schritt: 0,
-            vorhanden: None,
-            liste: liste_laden(Path::new(s.ordner.trim())),
-            suche: String::new(),
-            dialog: None,
-            dialog_neu: false,
-            status: String::new(),
-            schliessen: false,
-            ordner_waehlen: false,
-            blaettern: 0.0,
-            hintergrund: None,
-            neustart: None,
-            logo: ctx.load_texture("logo", logo, Default::default()),
-            s,
-        };
-        if let Some((e, vorhanden)) = std::fs::read(entwurf_datei()).ok().and_then(|t| serde_json::from_slice(&t).ok()) {
-            (app.e, app.vorhanden, app.seite) = (e, vorhanden, Seite::Rechnung);
-            app.status = "Das Programm ist jetzt aktuell. Die angefangene Rechnung ist wieder da.".into();
-            let _ = std::fs::remove_file(entwurf_datei());
-        }
-        if !app.s.ohne_update_suche && update::faellig(app.s.update_geprueft, chrono::Utc::now().timestamp()) {
-            app.update_suchen(ctx, false);
-        }
-        if let Some(w) = warnung {
-            app.fehler("Gespeicherte Angaben nicht lesbar", w);
-        }
-        Ok(Box::new(app))
+        aussehen(&cc.egui_ctx);
+        Ok(Box::new(app_laden(&cc.egui_ctx)))
     }))
 }
 
@@ -1876,6 +1887,42 @@ mod tests {
         for (monat, erster, letzter) in [("22.12.2026", "30.11.2026", "10.01.2027"), ("29.02.2028", "31.01.2028", "12.03.2028"), ("01.02.2027", "01.02.2027", "14.03.2027")] {
             let tage: Vec<_> = kalendertage(tag(monat)).collect();
             assert_eq!((tage[0], tage[41], tage.len()), (tag(erster), tag(letzter), 42), "{monat}");
+        }
+    }
+
+    /// Messung mit vielen Daten: `JUSTIZBELEG_DATEN=… cargo test --release messen -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn messen() {
+        let t = std::time::Instant::now();
+        let ctx = egui::Context::default();
+        aussehen(&ctx);
+        let mut app = app_laden(&ctx);
+        println!("Laden: {:?}, {} Rechnungen, {} Empfänger", t.elapsed(), app.liste.len(), app.s.gerichte.len());
+        let az = app.liste.iter().find_map(|x| x.eingabe.as_ref()).map(|e| e.aktenzeichen.clone()).unwrap_or_default();
+        app.e.aktenzeichen = az;
+        let mut fenster = eframe::Frame::_new_kittest();
+        for (name, seite, suche) in [
+            ("Rechnung", Seite::Rechnung, ""), ("Liste", Seite::Liste, ""), ("Liste Suche", Seite::Liste, "sozialgericht 19"),
+            ("Empfänger", Seite::Empfaenger, ""), ("Empfänger Suche", Seite::Empfaenger, "amts"), ("Daten", Seite::Daten, ""),
+        ] {
+            app.seite = seite;
+            let mut zeiten = vec![];
+            for i in 0..12 {
+                app.suche = suche.into();
+                let eingabe = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(Default::default(), vec2(1600.0, 900.0))),
+                    time: Some(i as f64 / 60.0),
+                    ..Default::default()
+                };
+                let t = std::time::Instant::now();
+                let bild = ctx.run_ui(eingabe, |ui| eframe::App::ui(&mut app, ui, &mut fenster));
+                ctx.tessellate(bild.shapes, bild.pixels_per_point);
+                zeiten.push(t.elapsed());
+            }
+            let erstes = zeiten.remove(0);
+            zeiten.sort();
+            println!("{name:16} erstes Bild {erstes:>10.2?}  Mittel {:>10.2?}  längstes {:>10.2?}", zeiten[5], zeiten[10]);
         }
     }
 }
