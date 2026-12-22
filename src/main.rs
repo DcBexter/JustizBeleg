@@ -95,7 +95,8 @@ fn main() {
         return;
     }
     if let Err(f) = oberflaeche::starten() {
-        eprintln!("{f}");
+        // Unter Windows gibt es keine Konsole, der Fehler bliebe sonst unsichtbar.
+        rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("JustizBeleg startet nicht").set_description(f.to_string()).show();
         std::process::exit(1);
     }
 }
