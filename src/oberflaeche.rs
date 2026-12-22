@@ -758,6 +758,17 @@ fn listenzeile(ui: &mut egui::Ui, x: &Eintrag, oeffnen: &mut Option<PathBuf>, zi
     }
 }
 
+/// Ein gemeinsames Datum für alle Tätigkeiten.
+fn termin_datum(ui: &mut egui::Ui, termine: &mut [Termin], streng: bool) {
+    let Some(mut tag) = termine.first().map(|t| t.datum.clone()) else { return };
+    ui.horizontal(|ui| {
+        let l = ui.label("Datum des Termins");
+        datum_feld(ui, &mut tag, l.id, streng);
+    });
+    termine.iter_mut().for_each(|t| t.datum = tag.clone());
+    ui.add_space(8.0);
+}
+
 fn dialog_kopf(ui: &mut egui::Ui, zeichen: &str, farbe: Color32, titel: &str) {
     ui.horizontal(|ui| {
         ui.label(symbol_text(zeichen, 34.0, farbe));
@@ -1146,14 +1157,8 @@ impl App {
         karte(ui, if e.jveg { "3. Termin und Tätigkeiten" } else { "3. Tätigkeiten" }, |ui| {
             // Bei Gericht gehört zu jeder Rechnung ein Termin, sonst hat jede Tätigkeit ihr eigenes Datum.
             let ein_datum = e.jveg && e.ein_tag();
-            if ein_datum && let Some(t) = e.termine.first() {
-                let mut tag = t.datum.clone();
-                ui.horizontal(|ui| {
-                    let l = ui.label("Datum des Termins");
-                    datum_feld(ui, &mut tag, l.id, streng);
-                });
-                e.termine.iter_mut().for_each(|t| t.datum = tag.clone());
-                ui.add_space(8.0);
+            if ein_datum {
+                termin_datum(ui, &mut e.termine, streng);
             }
             let textbreite = (ui.available_width() - if ein_datum { 380.0 } else { 566.0 }).max(200.0);
             let mut weg = None;
