@@ -1255,6 +1255,18 @@ impl App {
                         ui.label("Mit „Zurück“ gleich ergänzen oder später unter „Meine Daten“ nachtragen.");
                     }
                 });
+                #[cfg(windows)]
+                karte(ui, "Immer griffbereit in der Taskleiste", |ui| {
+                    let moeglich = crate::taskleiste::moeglich();
+                    if moeglich {
+                        if knopf(ui, "An Taskleiste anheften").clicked() && crate::taskleiste::anheften().is_err() {
+                            self.status = "Das hat nicht geklappt. Bitte wie beschrieben mit der rechten Maustaste anheften.".into();
+                        }
+                        ui.add_space(4.0);
+                    }
+                    let anleitung = "nten in der Taskleiste mit der rechten Maustaste auf das Symbol von JustizBeleg klicken und „An Taskleiste anheften“ wählen.";
+                    ui.label(format!("{}{anleitung}", if moeglich { "Oder u" } else { "U" }));
+                });
             }
         }
     }

@@ -3,6 +3,8 @@
 mod oberflaeche;
 mod pdf;
 mod rechnung;
+#[cfg(windows)]
+mod taskleiste;
 mod update;
 
 use rechnung::*;
