@@ -777,6 +777,30 @@ fn mit_titel<R>(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::U
     }).inner
 }
 
+fn taetigkeit_feld(ui: &mut egui::Ui, t: &mut Termin, breite: f32, streng: bool, jveg: bool) -> egui::Response {
+    let f = (streng && jveg && t.tag_fehlt()).then(|| "Bitte „…“ durch das Datum ersetzen".into());
+    let f = fehlt(streng, &t.text, f);
+    feld(ui, &mut t.text, "z. B. Ortsbesichtigung", breite, f)
+}
+
+/// Was beim Empfänger noch fehlt oder falsch ist.
+fn empfaenger_fehler(g: &Gericht) -> Vec<String> {
+    let mut fehler: Vec<String> = [
+        (&g.name, "Der Name"),
+        (&g.zeilen().concat(), "Die Geschäftsstelle oder Straße"),
+        (&g.plz, "Die Postleitzahl"),
+        (&g.ort, "Der Ort"),
+    ]
+    .into_iter()
+    .filter(|(wert, _)| wert.trim().is_empty())
+    .map(|(_, name)| format!("{name} fehlt noch."))
+    .collect();
+    if !g.leitweg_id.trim().is_empty() && !leitweg_ok(&g.leitweg_id) {
+        fehler.push("Die Leitweg-ID enthält einen Tippfehler.".into());
+    }
+    fehler
+}
+
 /// Ein Eintrag bei Fahrt und Auslagen. `true`, wenn er entfernt werden soll.
 fn auslage_zeile(ui: &mut egui::Ui, i: usize, a: &mut Auslage, textbreite: f32, streng: bool) -> bool {
     let streng = streng && !a.leer();
@@ -1259,8 +1283,7 @@ impl App {
                         if let Some(kd) = kd {
                             datum_feld(ui, &mut t.datum, kd, streng);
                         }
-                        let f = fehlt(streng, &t.text, (streng && e.jveg && t.tag_fehlt()).then(|| "Bitte „…“ durch das Datum ersetzen".into()));
-                        feld(ui, &mut t.text, "z. B. Ortsbesichtigung", textbreite, f).labelled_by(k[0]);
+                        taetigkeit_feld(ui, t, textbreite, streng, e.jveg).labelled_by(k[0]);
                         zeit_feld(ui, &mut t.arbeit, k[1], streng);
                         if entfernbar && knopf(ui, "Entfernen").clicked() {
                             weg = Some(i);
@@ -1756,15 +1779,7 @@ impl App {
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             if hauptknopf(ui, "Speichern").clicked() {
-                fehler.clear();
-                for (wert, name) in [(&g.name, "Der Name"), (&g.zeilen().concat(), "Die Geschäftsstelle oder Straße"), (&g.plz, "Die Postleitzahl"), (&g.ort, "Der Ort")] {
-                    if wert.trim().is_empty() {
-                        fehler.push(format!("{name} fehlt noch."));
-                    }
-                }
-                if !g.leitweg_id.trim().is_empty() && !leitweg_ok(&g.leitweg_id) {
-                    fehler.push("Die Leitweg-ID enthält einen Tippfehler.".into());
-                }
+                *fehler = empfaenger_fehler(g);
                 if fehler.is_empty() {
                     self.empfaenger_sichern(platz, g.clone());
                     offen = false;
