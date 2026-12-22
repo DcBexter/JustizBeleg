@@ -22,12 +22,6 @@ Unter [Releases](../../releases/latest), eine Installation ist nicht nötig:
 5. Mit JVEG angeben, ob es der letzte Termin in der Sache ist.
 6. Unten steht laufend der Betrag. **Rechnung erstellen** speichert die Rechnung und bietet an, sie anzusehen.
 
-Die Schriftgröße lässt sich oben im Menüband ändern.
-
-Die Rechnungsnummer zählt von selbst weiter, etwa 2027-001, 2027-002, und beginnt im neuen Jahr wieder bei 1. Sie lässt sich überschreiben, danach geht es mit der eigenen Nummer weiter.
-
-Fehlt beim Erstellen noch etwas, sind die Felder rot markiert.
-
 Unter **Meine Rechnungen** stehen alle Rechnungen aus dem Rechnungsordner, mit einer Suche nach Nummer, Datum, Empfänger und Betrag. Welcher Ordner das ist, lässt sich unter **Meine Daten** auswählen. Dort lässt sich jede ansehen, als **Vorlage** für eine neue übernehmen oder **ändern**. Ändern ersetzt die vorhandenen Dateien und ist deshalb nur für Rechnungen gedacht, die noch nicht verschickt sind.
 
 ## Welche Datei verschicken?
