@@ -7,7 +7,7 @@ mod rechnung;
 mod taskleiste;
 mod update;
 
-use rechnung::{Eingabe, Stammdaten, beispiel, berechne, ist_xrechnung, maengel, xml};
+use rechnung::{Auslage, Eingabe, Fahrt, Stammdaten, beispiel, berechne, ist_xrechnung, maengel, xml};
 use std::path::{Path, PathBuf};
 
 /// Dateiname ohne Endung, z. B. `Rechnung_2027-001`.
@@ -59,14 +59,18 @@ fn selftest(ordner: &Path) -> Result<(), String> {
     let mut teil = schluss.clone();
     teil.nummer = "2027-002-teil".into();
     teil.schluss = Some(false);
+    teil.einleitung = rechnung::ARTEN[0].text.into();
+    teil.person = "Herrn Beispiel".into();
+    teil.gericht.geschaeftsstelle = "108".into();
+    teil.gericht.strasse.clear();
     teil.termine.truncate(1);
-    teil.auslagen[0].zeit = "0:20".into();
+    teil.termine[0].arbeit = "0:55".into();
     teil.auslagen[0].ust = 7;
+    teil.auslagen.extend([Fahrt::Pkw, Fahrt::Fahrrad].map(|art| Auslage { km: "84".into(), ..Auslage::neu(art) }));
     speichern(ordner, &s, &teil, false)?;
 
     let mut lang = schluss.clone();
     lang.nummer = "2027-003-lang".into();
-    lang.bisher = "0:55".into();
     lang.gericht.leitweg_id.clear();
     lang.gericht.name = "Beispiel GmbH".into();
     lang.jveg = false;

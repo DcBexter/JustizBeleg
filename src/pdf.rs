@@ -136,16 +136,20 @@ fn kopf(b: &mut Blatt, s: &Stammdaten, e: &Eingabe, r: &Rechnung) {
         b.text(LINKS, 11.0, false, &zeile);
         b.y += 14.0;
     }
-    b.text(LINKS, 11.0, false, g.strasse.trim());
-    b.y += 14.0;
+    for zeile in g.zeilen() {
+        b.text(LINKS, 11.0, false, &zeile);
+        b.y += 14.0;
+    }
     b.text(LINKS, 11.0, false, &format!("{} {}", g.plz.trim(), g.ort.trim()));
     let ende_anschrift = b.y;
 
-    let zeitraum = if r.von == r.bis { datum_text(r.von) } else { format!("{} – {}", datum_text(r.von), datum_text(r.bis)) };
     let mut daten = vec![
         ("Rechnungsnummer", e.nummer.trim().to_string()), ("Rechnungsdatum", datum_text(r.datum)),
-        ("Leistungszeitraum", zeitraum),
     ];
+    // Der Tag der Leistung ist Pflicht (§ 14 UStG). Sonst steht er bei den Tätigkeiten.
+    if let (None, Some((_, bis))) = (r.zeit, r.zeitraum) {
+        daten.push(("Leistungsdatum", datum_text(bis)));
+    }
     let bezug = e.aktenzeichen.trim();
     if !bezug.is_empty() {
         daten.push((if e.jveg { "Aktenzeichen" } else { "Auftrag" }, bezug.into()));
@@ -177,15 +181,23 @@ fn kopf(b: &mut Blatt, s: &Stammdaten, e: &Eingabe, r: &Rechnung) {
             b.y += 13.0;
         }
     }
+    let einleitung = e.einleitungstext();
+    if !einleitung.is_empty() {
+        b.y += 12.0;
+        for zeile in b.umbruch(&einleitung, 10.0, false, RECHTS - LINKS) {
+            b.text(LINKS, 10.0, false, &zeile);
+            b.y += 13.0;
+        }
+    }
     b.y += 15.0;
 }
 
 fn zeitaufstellung(b: &mut Blatt, e: &Eingabe, z: Zeit) -> Result<(), String> {
     // Ein gemeinsames Datum steht in der Überschrift statt in jeder Zeile.
-    let ein_tag = e.ein_tag();
+    let ein_tag = e.jveg || e.ein_tag();
     let links = if ein_tag { LINKS } else { 125.0 };
     let titel = match e.termine.first() {
-        Some(t) if ein_tag => format!("Termin am {}", datum_text(datum(&t.datum)?)),
+        Some(t) if !e.jveg && ein_tag => format!("Tätigkeiten am {}", datum_text(datum(&t.datum)?)),
         _ => "Tätigkeiten und Zeitaufwand".into(),
     };
     b.text(LINKS, 11.0, true, &titel);
@@ -193,10 +205,8 @@ fn zeitaufstellung(b: &mut Blatt, e: &Eingabe, z: Zeit) -> Result<(), String> {
     zeiten_kopf(b, ein_tag);
     let mut zeiten = vec![];
     for t in &e.termine {
-        zeiten.push((datum_text(datum(&t.datum)?), &t.text, minuten(&t.arbeit)?));
-    }
-    for a in &e.auslagen {
-        zeiten.push((String::new(), &a.text, minuten(&a.zeit)?));
+        let tag = if ein_tag { String::new() } else { datum_text(datum(&t.datum)?) };
+        zeiten.push((tag, &t.text, minuten(&t.arbeit)?));
     }
     for (tag, text, zeit) in zeiten.into_iter().filter(|z| z.2 > 0) {
         let zeilen = b.umbruch(text, 9.0, false, 340.0);
@@ -219,9 +229,6 @@ fn zeitaufstellung(b: &mut Blatt, e: &Eingabe, z: Zeit) -> Result<(), String> {
     b.y += 14.0;
     let mut summen = vec![("Zeitaufwand gesamt", z.erfasst)];
     if e.rundet() {
-        if z.bisher > 0 {
-            summen.push(("Bereits in früheren Rechnungen abgerechnet", z.bisher));
-        }
         summen.push(("Abgerechnet, letzte Stunde gerundet nach § 8 Abs. 2 JVEG", z.abgerechnet));
     }
     let letzte = summen.len() - 1;
