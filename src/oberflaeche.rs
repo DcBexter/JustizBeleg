@@ -176,6 +176,22 @@ fn leere_eingabe(s: &Stammdaten) -> Eingabe {
     }
 }
 
+/// Breite der Bildlaufleisten, wie sie in Windows eingestellt ist (bei 100 % Anzeigeskalierung).
+#[cfg(windows)]
+fn balkenbreite() -> f32 {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        safe fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
+    }
+    const SM_CXVSCROLL: i32 = 2;
+    GetSystemMetricsForDpi(SM_CXVSCROLL, 96).max(8) as f32
+}
+
+#[cfg(not(windows))]
+fn balkenbreite() -> f32 {
+    17.0
+}
+
 // ---- Bausteine ----
 
 fn fett(text: impl Into<String>, groesse: f32) -> RichText {
@@ -1361,6 +1377,11 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, fenster: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.s.zoom = ctx.zoom_factor();
+        // Die Schriftgröße im Programm soll die Balken nicht mitvergrößern.
+        let balken = balkenbreite() / self.s.zoom;
+        if ctx.global_style().spacing.scroll.bar_width != balken {
+            ctx.global_style_mut(|st| st.spacing.scroll.bar_width = balken);
+        }
         self.meldung_abholen();
         if self.dialog.is_none() && self.seite != Seite::Einrichtung {
             self.tasten(&ctx);
@@ -1404,7 +1425,11 @@ impl eframe::App for App {
                 if blaettern > 0.0 {
                     ui.scroll_with_delta(vec2(0.0, -blaettern));
                 }
-                ui.set_width(ui.available_width().clamp(860.0, 1560.0));
+                // Nur die Tabellen brauchen viel Platz.
+                let mindestens = if matches!(self.seite, Seite::Rechnung | Seite::Liste) { 860.0 } else { 700.0 };
+                // Einen Punkt Luft: Bei krummen Schriftgrößen rundet egui den Inhalt sonst breiter als das Fenster,
+                // und unten erscheint eine Bildlaufleiste.
+                ui.set_width((ui.available_width().floor() - 1.0).clamp(mindestens, 1560.0));
                 match self.seite {
                     Seite::Einrichtung => self.seite_einrichtung(ui),
                     Seite::Rechnung => self.seite_rechnung(ui),
@@ -1489,7 +1514,6 @@ pub fn starten() -> eframe::Result {
             st.spacing.icon_width_inner = 13.0;
             // Breite, immer sichtbare Bildlaufleiste statt der schwebenden.
             st.spacing.scroll = egui::style::ScrollStyle::solid();
-            st.spacing.scroll.bar_width = 20.0;
             st.spacing.scroll.handle_min_length = 60.0;
             // Dunkler Griff auf hellem Grund
             st.spacing.scroll.foreground_color = true;
