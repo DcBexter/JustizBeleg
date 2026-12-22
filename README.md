@@ -1,6 +1,6 @@
 <h1><img src="assets/logo.svg" alt="JustizBeleg" width="420"></h1>
 
-**[ZUGFeRD](https://www.ferd-net.de/standards/zugferd) und [XRechnung](https://xeinkauf.de/xrechnung/) einfach erstellen, inklusive Abrechnung nach [JVEG](https://www.gesetze-im-internet.de/jveg/__8.html)**
+**[ZUGFeRD](https://www.ferd-net.de/standards/zugferd) und [XRechnung](https://xeinkauf.de/xrechnung/) einfach erstellen, inklusive Abrechnung nach [JVEG](https://www.gesetze-im-internet.de/jveg/)**
 
 [E-Rechnungen](https://e-rechnung-bund.de/e-rechnung/) schreiben, ohne Buchhaltungsprogramm und ohne Abo: Tätigkeiten, Zeiten und Auslagen eintragen, auf „Rechnung erstellen“ klicken, fertig.
 
@@ -44,6 +44,7 @@ Es wird immer nur **eine** der beiden Dateien eingereicht. Welche und auf welche
 - **Umsatzsteuer:** Das Honorar hat 19 %. Bei Auslagen ist der Satz je Zeile wählbar (19 % oder 7 %), und im Preis enthaltene USt lässt sich herausrechnen, etwa die 7 % einer Fahrkarte.
 - **Zeit:** Abgerechnet wird auf die Minute genau.
 - **Mit JVEG:** Ist der letzte Termin dabei, wird die *Gesamtzeit* nach [§ 8 Abs. 2 JVEG](https://www.gesetze-im-internet.de/jveg/__8.html) gerundet: die letzte angefangene Stunde zählt bis 30 Minuten halb, darüber voll. Kommen noch weitere Termine, bleibt es bei der genauen Zeit. Beim letzten Termin sucht das Programm die früheren Rechnungen zum selben Aktenzeichen im Rechnungsordner und rechnet deren Zeit mit ein.
+- **Wo es im JVEG steht:** [§ 8](https://www.gesetze-im-internet.de/jveg/__8.html) Grundsatz und Rundung, auch Reise- und Wartezeit zählt zum Honorar; [§ 9](https://www.gesetze-im-internet.de/jveg/__9.html) Stundensätze; [§ 5](https://www.gesetze-im-internet.de/jveg/__5.html) Fahrtkosten; [§ 7](https://www.gesetze-im-internet.de/jveg/__7.html) und [§ 12](https://www.gesetze-im-internet.de/jveg/__12.html) Auslagen und Umsatzsteuer.
 
 ## Was es nicht kann
 
