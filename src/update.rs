@@ -114,6 +114,9 @@ pub fn installieren(version: &str) -> Result<PathBuf, String> {
 fn ersetzen(exe: &Path, daten: &[u8]) -> std::io::Result<()> {
     let (neu, alt) = (mit_endung(exe, ".neu"), mit_endung(exe, ".alt"));
     let ergebnis = auspacken(&neu, daten).and_then(|()| {
+        // Dieselben Rechte wie bisher, unter Linux gehört dazu das Ausführen.
+        #[cfg(unix)]
+        std::fs::set_permissions(&neu, std::fs::metadata(exe)?.permissions())?;
         // Eine laufende Datei lässt sich unter Windows umbenennen, aber nicht überschreiben.
         let _ = std::fs::remove_file(&alt);
         std::fs::rename(exe, &alt)?;
@@ -132,7 +135,6 @@ fn auspacken(ziel: &Path, daten: &[u8]) -> std::io::Result<()> {
 
 #[cfg(unix)]
 fn auspacken(ziel: &Path, daten: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let archiv = mit_endung(ziel, ".tar.gz");
     std::fs::write(&archiv, daten)?;
     let aus = std::process::Command::new("tar").arg("-xzOf").arg(&archiv).arg("justizbeleg").output();
@@ -141,8 +143,7 @@ fn auspacken(ziel: &Path, daten: &[u8]) -> std::io::Result<()> {
     if !aus.status.success() || !aus.stdout.starts_with(b"\x7fELF") {
         return Err(std::io::Error::other("das Archiv enthält kein Programm"));
     }
-    std::fs::write(ziel, aus.stdout)?;
-    std::fs::set_permissions(ziel, std::fs::Permissions::from_mode(0o755))
+    std::fs::write(ziel, aus.stdout)
 }
 
 /// Entfernt die vorige Programmdatei. Direkt nach dem Neustart kann sie noch kurz gesperrt sein.
@@ -188,5 +189,22 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"alt");
         assert!(!mit_endung(&exe, ".neu").exists());
         std::fs::remove_file(&exe).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn austausch_behaelt_die_rechte() {
+        use std::os::unix::fs::PermissionsExt;
+        let ordner = std::env::temp_dir().join(format!("justizbeleg-austausch-{}", std::process::id()));
+        std::fs::create_dir_all(&ordner).unwrap();
+        let exe = ordner.join("justizbeleg");
+        std::fs::write(&exe, b"\x7fELF neu").unwrap();
+        let archiv = std::process::Command::new("tar").arg("-czC").arg(&ordner).arg("justizbeleg").output().unwrap().stdout;
+        std::fs::write(&exe, "alt").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        ersetzen(&exe, &archiv).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF neu");
+        assert_eq!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777, 0o700);
+        std::fs::remove_dir_all(&ordner).unwrap();
     }
 }

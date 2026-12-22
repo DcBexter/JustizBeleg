@@ -42,7 +42,7 @@ jobs:
           test "$(ls beispiele | wc -l)" = 5
       - name: Beispielrechnungen prüfen (ZUGFeRD, XRechnung, PDF/A-3)
         run: |
-          curl -fsSL -o mustang.jar https://github.com/ZUGFeRD/mustangproject/releases/download/core-$MUSTANG_VERSION/Mustang-CLI-$MUSTANG_VERSION.jar
+          curl -fsSL --proto '=https' -o mustang.jar https://github.com/ZUGFeRD/mustangproject/releases/download/core-$MUSTANG_VERSION/Mustang-CLI-$MUSTANG_VERSION.jar
           for f in beispiele/*; do
             java -jar mustang.jar --action validate --disable-file-logging --source "$f"
           done
