@@ -61,6 +61,7 @@ fn selftest(ordner: &Path) -> Result<(), String> {
     teil.schluss = Some(false);
     teil.einleitung = rechnung::ARTEN[0].text.into();
     teil.person = "Herrn Beispiel".into();
+    teil.zeichen = "24.300".into();
     teil.gericht.geschaeftsstelle = "108".into();
     teil.gericht.strasse.clear();
     teil.termine.truncate(1);

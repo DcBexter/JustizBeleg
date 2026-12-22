@@ -22,6 +22,8 @@ pub struct Stammdaten {
     /// Stundensätze der Honorargruppen M2 und M3 (JVEG, Anlage 1 Teil 2).
     pub satz_m2: String,
     pub satz_m3: String,
+    /// M2 und M3 sind einmal mit den gesetzlichen Sätzen ausgefüllt worden. Wer sie löscht, behält sie leer.
+    pub saetze_vorbelegt: bool,
     pub zahlungsziel: String,
     pub ordner: String,
     pub letzte_nummer: String,
@@ -39,10 +41,19 @@ pub struct Stammdaten {
 }
 
 impl Stammdaten {
-    /// Alle eingetragenen Stundensätze mit ihrem Namen.
+    pub fn saetze_vorbelegen(&mut self) {
+        if !self.saetze_vorbelegt && self.satz_m2.trim().is_empty() && self.satz_m3.trim().is_empty() {
+            (self.satz_m2, self.satz_m3) = ("98,00".into(), "131,00".into());
+        }
+        self.saetze_vorbelegt = true;
+    }
+
+    /// Alle eingetragenen Stundensätze mit ihrem Namen, jeder Betrag nur einmal.
     pub fn saetze(&self) -> Vec<(&'static str, &str)> {
         let m = |satz| if self.ohne_jveg { "" } else { satz };
-        [("M2", m(&self.satz_m2)), ("M3", m(&self.satz_m3)), ("Anderer", &self.stundensatz)]
+        let (m2, m3) = (m(&self.satz_m2), m(&self.satz_m3));
+        let doppelt = zahl(&self.stundensatz).is_ok_and(|x| [m2, m3].iter().any(|m| zahl(m) == Ok(x)));
+        [("M2", m2), ("M3", m3), ("Anderer", if doppelt { "" } else { &self.stundensatz })]
             .into_iter()
             .map(|(name, satz)| (name, satz.trim()))
             .filter(|(_, satz)| !satz.is_empty() && zahl(satz).is_ok())
@@ -145,6 +156,8 @@ pub struct Auslage {
     /// Nur beim Pkw
     pub km: String,
     pub preis_km: String,
+    /// Nur beim Fahrrad, leer = 0 €
+    pub preis_rad: String,
     /// Nur noch in Rechnungen bis Version 1.1.1, siehe `Eingabe::fahrzeit_umziehen`.
     #[serde(skip_serializing)]
     pub zeit: String,
@@ -166,12 +179,16 @@ pub struct Eingabe {
     pub gericht: Gericht,
     /// Satz über der Zeitaufstellung, darf leer sein. „…“ steht für `person`.
     pub einleitung: String,
+    /// Auch ein noch leerer Einleitungstext wird zum Schreiben angeboten.
+    pub eigener_text: bool,
     /// Über wen das Gutachten geht, im Wenfall („Herrn Beispiel“).
     pub person: String,
     pub stundensatz: String,
     pub termine: Vec<Termin>,
     /// Letzter Termin in der Sache: Zeit dieser Rechnung nach § 8 Abs. 2 JVEG aufrunden. `None` = noch nicht beantwortet.
     pub schluss: Option<bool>,
+    /// Geschriebene Anschläge für die Schreibgebühr, leer = keine.
+    pub zeichen: String,
     pub auslagen: Vec<Auslage>,
 }
 
@@ -202,7 +219,7 @@ impl Auslage {
 impl Default for Auslage {
     fn default() -> Self {
         Self {
-            art: Fahrt::Andere, text: String::new(), km: String::new(), preis_km: String::new(),
+            art: Fahrt::Andere, text: String::new(), km: String::new(), preis_km: String::new(), preis_rad: String::new(),
             zeit: String::new(), preis: String::new(), enthalten: 7, ust: 19,
         }
     }
@@ -212,8 +229,6 @@ impl Default for Auslage {
 pub struct Art {
     pub name: &'static str,
     pub text: &'static str,
-    /// Steht damit schon fest, ob es der letzte Termin ist?
-    pub schluss: Option<bool>,
     pub taetigkeiten: &'static [&'static str],
 }
 
@@ -224,33 +239,33 @@ pub const ARTEN: [Art; 4] = [
     Art {
         name: "Schriftliches Gutachten",
         text: "Für das Erstellen eines vorläufigen, schriftlichen Gutachtens über … erlaube ich mir, in Rechnung zu stellen:",
-        schluss: None,
         taetigkeiten: GUTACHTEN,
     },
     Art {
         name: "Vorbereitung eines mündlichen Gutachtens",
         text: "Für die Vorbereitung eines mündlich zu erstattenden Sachverständigengutachtens über … erlaube ich mir, in Rechnung zu stellen:",
-        schluss: None,
         taetigkeiten: GUTACHTEN,
     },
     Art {
-        name: "Hauptverhandlung, weitere Termine folgen",
+        name: "Hauptverhandlung",
         text: "Für die Teilnahme an der Hauptverhandlung in obiger Sache erlaube ich mir, in Rechnung zu stellen:",
-        schluss: Some(false),
         taetigkeiten: VERHANDLUNG,
     },
     Art {
-        name: "Hauptverhandlung mit mündlichem Gutachten, letzter Termin",
+        name: "Hauptverhandlung mit mündlichem Gutachten",
         text: "Für die Teilnahme an der Hauptverhandlung in obiger Sache mit mündlicher Erstattung eines Sachverständigengutachtens erlaube ich mir, in Rechnung zu stellen:",
-        schluss: Some(true),
         taetigkeiten: VERHANDLUNG,
     },
 ];
 
 impl Eingabe {
+    pub fn art(&self) -> Option<&'static Art> {
+        ARTEN.iter().find(|a| a.text == self.einleitung)
+    }
+
     pub fn art_waehlen(&mut self, art: &Art) {
         self.einleitung = art.text.into();
-        self.schluss = art.schluss;
+        self.eigener_text = false;
         // Nur ersetzen, was noch niemand bearbeitet hat.
         let vorgabe = |t: &Termin| t.arbeit.trim().is_empty() && (t.text == Termin::neu(true).text || ARTEN.iter().any(|a| a.taetigkeiten.contains(&t.text.as_str())));
         if self.termine.iter().all(vorgabe) {
@@ -265,7 +280,31 @@ impl Eingabe {
 
     /// Der fertige Einleitungstext, leer ohne Vergütung nach JVEG.
     pub fn einleitungstext(&self) -> String {
-        if self.jveg { self.einleitung.trim().replace('…', self.person.trim()) } else { String::new() }
+        if self.jveg { self.einleitung.trim().replacen('…', self.person.trim(), 1) } else { String::new() }
+    }
+
+    /// Einleitungstext zum Bearbeiten: mit Namen, sobald einer eingetragen ist.
+    pub fn einleitung_sichtbar(&self) -> String {
+        if self.person.trim().is_empty() { self.einleitung.clone() } else { self.einleitung.replacen('…', &self.person, 1) }
+    }
+
+    /// Übernimmt eine Änderung am sichtbaren Text. Wer dort den Namen ändert, ändert `person`.
+    pub fn einleitung_aendern(&mut self, neu: &str) {
+        self.eigener_text = true;
+        let Some((vor, nach)) = self.einleitung.split_once('…') else {
+            self.einleitung = neu.into();
+            return;
+        };
+        let name = if self.person.trim().is_empty() { "…" } else { &self.person };
+        if let Some(person) = neu.strip_prefix(vor).and_then(|t| t.strip_suffix(nach)) {
+            self.person = person.replace('…', "");
+        } else if let Some(vor) = neu.strip_suffix(&format!("{name}{nach}")) {
+            self.einleitung = format!("{vor}…{nach}");
+        } else if let Some(nach) = neu.strip_prefix(&format!("{vor}{name}")) {
+            self.einleitung = format!("{vor}…{nach}");
+        } else {
+            self.einleitung = neu.into();
+        }
     }
 
     pub fn rundet(&self) -> bool {
@@ -468,6 +507,21 @@ fn honorar(e: &Eingabe, tage: &mut Vec<NaiveDate>) -> Result<(Position, Zeit), S
     Ok((position, z))
 }
 
+/// Schreibgebühr aus der Zeichenzahl, auch „24.300“: 1,50 € je angefangene 1.000 Anschläge (§ 12 Abs. 1 Nr. 3 JVEG).
+pub fn schreibgebuehr(zeichen: &str) -> Result<Position, String> {
+    let t = zeichen.trim();
+    let punkte_ok = t.split('.').skip(1).all(|g| g.len() == 3);
+    let anzahl = t.replace('.', "").parse::<u32>().ok().filter(|n| punkte_ok && *n > 0);
+    let tausend = Decimal::from(anzahl.ok_or("Bitte die Zahl der Zeichen eintragen (Beispiel: 24300)")?.div_ceil(1000));
+    let preis = Decimal::new(150, 2);
+    Ok(Position {
+        name: "Schreibgebühr (§ 12 JVEG)".into(),
+        detail: format!("{t} Zeichen, {} je angefangene 1.000 Zeichen", euro(preis)),
+        menge: tausend, menge_text: tausend.to_string(), einheit: "C62",
+        preis, preis_je: 1, ust: 19, netto: cent(tausend * preis),
+    })
+}
+
 /// Position aus einer Zeile bei „Fahrt und Auslagen“, falls dort ein Preis steht.
 fn auslage(i: usize, a: &Auslage) -> Result<Option<Position>, String> {
     let hier = |f: String| format!("Fahrt und Auslagen, Zeile {}: {f}", i + 1);
@@ -489,8 +543,12 @@ fn auslage(i: usize, a: &Auslage) -> Result<Option<Position>, String> {
                 ..einzeln("Fahrt mit dem Pkw", String::new(), cent(km * preis))
             }
         }
-        // Eine feste Pauschale gibt es im JVEG nicht. Die Fahrt steht trotzdem da, weil ihre Zeit abgerechnet wird.
-        Fahrt::Fahrrad => return Ok(Some(einzeln("Fahrt mit dem Fahrrad", String::new(), Decimal::ZERO))),
+        // Eine feste Pauschale gibt es im JVEG nicht, nur Ersatz für tatsächliche Kosten.
+        // Ohne Kosten steht die Fahrt trotzdem da, weil ihre Zeit abgerechnet wird.
+        Fahrt::Fahrrad => {
+            let netto = if a.preis_rad.trim().is_empty() { Decimal::ZERO } else { cent(betrag(&a.preis_rad, "Preis")?) };
+            return Ok(Some(einzeln("Fahrt mit dem Fahrrad", String::new(), netto)));
+        }
         Fahrt::Oeffentlich | Fahrt::Andere => {
             let name = match (a.text.trim(), a.art) {
                 ("", Fahrt::Oeffentlich) => "Fahrt mit öffentlichen Verkehrsmitteln",
@@ -526,6 +584,9 @@ pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
         let (position, z) = honorar(e, &mut tage)?;
         positionen.push(position);
         zeit = Some(z);
+    }
+    if e.jveg && !e.zeichen.trim().is_empty() {
+        positionen.push(schreibgebuehr(&e.zeichen).map_err(|f| format!("Schreibgebühr: {f}"))?);
     }
     for (i, a) in e.auslagen.iter().enumerate() {
         positionen.extend(auslage(i, a)?);
@@ -823,9 +884,11 @@ pub fn beispiel() -> (Stammdaten, Eingabe) {
             name: t("Landgericht Musterstädt"), geschaeftsstelle: String::new(), strasse: t("Gerichtsplatz 1"), plz: t("12345"),
             ort: t("Musterstädt"), leitweg_id: t("04011000-1234512345-06"),
         },
+        eigener_text: false,
         einleitung: String::new(), person: String::new(), stundensatz: t("120,00"),
         termine: vec![termin("12.01.2027", "Gerichtstermin", "0:35"), termin("19.01.2027", "Gerichtstermin", "0:45"), termin("19.01.2027", "Hin- und Rückfahrt", "0:40")],
         schluss: Some(true),
+        zeichen: String::new(),
         auslagen: vec![
             Auslage { text: t("Bahnfahrt Hin- und Rückfahrt"), preis: t("53,50"), ..Default::default() },
             Auslage { text: t("Parkgebühr"), preis: t("35,70"), enthalten: 0, ..Default::default() },
@@ -917,6 +980,62 @@ mod tests {
         assert!(berechne(&e).is_err());
         (e.auslagen, e.termine) = (vec![Auslage::neu(Fahrt::Fahrrad)], vec![]);
         assert!(berechne(&e).is_err());
+        // Tatsächliche Kosten, etwa für ein Leihrad
+        e.auslagen[0].preis_rad = "4,50".into();
+        assert_eq!(berechne(&e).unwrap().netto, dez("4.50"));
+        e.auslagen[0].preis_rad = "viel".into();
+        assert!(berechne(&e).is_err());
+    }
+
+    #[test]
+    fn schreibgebuehr_je_angefangene_tausend() {
+        for (zeichen, netto) in [("1", "1.50"), ("1000", "1.50"), ("1001", "3.00"), ("24.300", "37.50")] {
+            assert_eq!(schreibgebuehr(zeichen).unwrap().netto, dez(netto), "{zeichen}");
+        }
+        for falsch in ["0", "24,3", "24.3", "viele", "-5"] {
+            assert!(schreibgebuehr(falsch).is_err(), "{falsch}");
+        }
+        let (_, mut e) = beispiel();
+        let vorher = berechne(&e).unwrap().netto;
+        e.zeichen = "24300".into();
+        assert_eq!(berechne(&e).unwrap().netto, vorher + dez("37.50"));
+    }
+
+    #[test]
+    fn eigener_einleitungstext() {
+        let mut e = Eingabe { jveg: true, ..Default::default() };
+        e.art_waehlen(&ARTEN[0]);
+        assert!(e.art().is_some() && !e.eigener_text);
+        // Text ganz gelöscht: Das Feld bleibt zum Schreiben da.
+        e.einleitung_aendern("");
+        assert!(e.art().is_none() && e.eigener_text && e.einleitungstext().is_empty());
+        e.einleitung_aendern("Für die Exploration berechne ich:");
+        assert_eq!(e.einleitungstext(), "Für die Exploration berechne ich:");
+    }
+
+    #[test]
+    fn name_und_einleitungstext_bleiben_gleich() {
+        let mut e = Eingabe { jveg: true, einleitung: "Gutachten über … in Rechnung:".into(), ..Default::default() };
+        // Im Text getippt, Zeichen für Zeichen, auch mit Leerzeichen am Ende
+        for (neu, person) in [("…H", "H"), ("Herrn", "Herrn"), ("Herrn ", "Herrn "), ("Herrn R", "Herrn R")] {
+            e.einleitung_aendern(&format!("Gutachten über {neu} in Rechnung:"));
+            assert_eq!(e.person, person);
+        }
+        // Im Feld getippt
+        e.person = "Frau Beispiel".into();
+        assert_eq!(e.einleitung_sichtbar(), "Gutachten über Frau Beispiel in Rechnung:");
+        // Text davor und danach geändert: Der Name bleibt verbunden.
+        e.einleitung_aendern("Attest über Frau Beispiel in Rechnung:");
+        e.einleitung_aendern("Attest über Frau Beispiel berechnet:");
+        assert_eq!((e.einleitung.as_str(), e.person.as_str()), ("Attest über … berechnet:", "Frau Beispiel"));
+        assert_eq!(e.einleitungstext(), "Attest über Frau Beispiel berechnet:");
+        // Name gelöscht: Der Platzhalter kommt zurück.
+        e.einleitung_aendern("Attest über  berechnet:");
+        assert_eq!(e.einleitung_sichtbar(), "Attest über … berechnet:");
+        assert!(e.person_fehlt());
+        // Alles neu geschrieben
+        e.einleitung_aendern("Eigener Text");
+        assert_eq!(e.einleitungstext(), "Eigener Text");
     }
 
     #[test]
@@ -945,10 +1064,9 @@ mod tests {
         let (s, mut e) = beispiel();
         let x = |e: &Eingabe| xml(&s, e, &berechne(e).unwrap());
         assert_eq!(x(&e).matches("IncludedNote>").count(), 2);
-        // Eingetragene Zeiten bleiben stehen.
+        // Eingetragene Zeiten und die Antwort zum letzten Termin bleiben stehen.
         e.art_waehlen(&ARTEN[0]);
-        assert_eq!((e.termine[0].text.as_str(), e.schluss), ("Gerichtstermin", None));
-        e.schluss = Some(true);
+        assert_eq!((e.termine[0].text.as_str(), e.schluss), ("Gerichtstermin", Some(true)));
         assert_eq!(maengel(&s, &e).len(), 1);
         e.person = "Frau <Beispiel>".into();
         assert!(maengel(&s, &e).is_empty() && x(&e).contains("Gutachtens über Frau &lt;Beispiel&gt; erlaube"));
@@ -957,7 +1075,7 @@ mod tests {
         e.art_waehlen(&ARTEN[0]);
         assert_eq!(e.termine.len(), 3);
         e.art_waehlen(&ARTEN[2]);
-        assert_eq!((e.termine[0].text.as_str(), e.schluss), ("Teilnahme an der Hauptverhandlung am …", Some(false)));
+        assert_eq!((e.termine[0].text.as_str(), e.schluss), ("Teilnahme an der Hauptverhandlung am …", Some(true)));
         e.jveg = false;
         assert!(e.einleitungstext().is_empty());
     }
@@ -975,12 +1093,28 @@ mod tests {
     }
 
     #[test]
+    fn gesetzliche_saetze_nur_einmal_vorbelegt() {
+        let mut s = Stammdaten { stundensatz: "120,00".into(), ..Default::default() };
+        s.saetze_vorbelegen();
+        assert_eq!((s.satz_m2.as_str(), s.satz_m3.as_str(), s.stundensatz.as_str()), ("98,00", "131,00", "120,00"));
+        (s.satz_m2, s.satz_m3) = Default::default();
+        s.saetze_vorbelegen();
+        assert!(s.satz_m2.is_empty() && s.satz_m3.is_empty());
+        let mut s = Stammdaten { satz_m3: "120,00".into(), ..Default::default() };
+        s.saetze_vorbelegen();
+        assert_eq!((s.satz_m2.as_str(), s.satz_m3.as_str()), ("", "120,00"));
+    }
+
+    #[test]
     fn stundensatz_nur_vorgegeben_wenn_eindeutig() {
         let mut s = Stammdaten { satz_m3: "131,00".into(), ..Default::default() };
         assert_eq!(s.satz_vorgabe(), "131,00");
         s.satz_m2 = "98,00".into();
         assert_eq!((s.satz_vorgabe().as_str(), s.saetze()), ("", vec![("M2", "98,00"), ("M3", "131,00")]));
+        s.stundensatz = "131".into();
+        assert_eq!(s.saetze().len(), 2);
         s.stundensatz = "120,00".into();
+        assert_eq!(s.saetze().len(), 3);
         s.ohne_jveg = true;
         assert_eq!(s.satz_vorgabe(), "120,00");
     }
