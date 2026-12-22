@@ -248,14 +248,17 @@ pub fn abrechnen(erfasst: u32, bisher: u32, schluss: bool) -> Zeit {
 
 /// Frühere Rechnungen zum selben Aktenzeichen mit der dort abgerechneten Zeit: Nummer und Minuten.
 pub fn fruehere<'a>(alle: impl Iterator<Item = &'a Eingabe>, e: &Eingabe) -> Vec<(String, u32)> {
-    let az = |e: &Eingabe| e.aktenzeichen.split_whitespace().collect::<String>().to_lowercase();
+    // Ohne Zwischentext: Das läuft beim Schreiben der Rechnung ständig über alle bisherigen.
+    fn az(e: &Eingabe) -> impl Iterator<Item = char> {
+        e.aktenzeichen.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase)
+    }
     let bis = |e: &Eingabe| e.termine.iter().filter_map(|t| datum(&t.datum).ok()).max();
-    let (gesucht, ende) = (az(e), bis(e));
-    if gesucht.is_empty() {
+    let ende = bis(e);
+    if az(e).next().is_none() {
         return vec![];
     }
     let mut treffer: Vec<_> = alle
-        .filter(|x| az(x) == gesucht && x.nummer.trim() != e.nummer.trim() && (ende.is_none() || bis(x) <= ende))
+        .filter(|x| az(x).eq(az(e)) && x.nummer.trim() != e.nummer.trim() && (ende.is_none() || bis(x) <= ende))
         .filter_map(|x| Some((x.nummer.trim().to_string(), berechne(x).ok()?.zeit?.abgerechnet)))
         .collect();
     treffer.sort();

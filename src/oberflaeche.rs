@@ -2,6 +2,7 @@ use crate::rechnung::*;
 use crate::{dateiname, pdf, schreiben, speichern, update};
 use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, RichText, Sense, Stroke, vec2};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
@@ -45,19 +46,36 @@ enum Seite {
 }
 
 /// Eine Rechnung im Rechnungsordner. `eingabe` fehlt, wenn sie nicht mit diesem Programm erstellt wurde.
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Eintrag {
     pdf: PathBuf,
     eingabe: Option<Eingabe>,
     betrag: String,
+    /// Änderungszeit und Größe der gelesenen Eingaben. Solange sie gleich bleiben, muss die Datei nicht noch einmal geöffnet werden.
+    stand: Option<Stand>,
+    /// Alles, was die Zeile zeigt, in Kleinbuchstaben für die Suche.
+    text: String,
 }
 
+type Stand = (std::time::SystemTime, u64);
+
 impl Eintrag {
-    /// Alles, was die Zeile zeigt, für die Suche.
-    fn text(&self) -> String {
-        match &self.eingabe {
+    fn neu(pdf: PathBuf, eingabe: Option<Eingabe>, stand: Option<Stand>) -> Self {
+        let betrag = eingabe.as_ref().and_then(|e| berechne(e).ok()).map(|r| euro(r.brutto)).unwrap_or_default();
+        let text = match &eingabe {
             // Der Betrag auch ohne Tausenderpunkt
-            Some(e) => format!("{} {} {} {} {}", e.nummer, e.datum, e.gericht.name, self.betrag, self.betrag.replace('.', "")),
-            None => format!("{} {FREMD}", self.pdf.file_stem().unwrap_or_default().to_string_lossy()),
+            Some(e) => format!("{} {} {} {} {}", e.nummer, e.datum, e.gericht.name, betrag, betrag.replace('.', "")),
+            None => format!("{} {FREMD}", pdf.file_stem().unwrap_or_default().to_string_lossy()),
+        };
+        Eintrag { pdf, eingabe, betrag, stand, text: text.to_lowercase() }
+    }
+
+    fn lesen(pdf: PathBuf, eingaben: &Path, stand: Option<Stand>) -> Self {
+        let name = format!("{}.json", pdf.file_stem().unwrap_or_default().to_string_lossy());
+        // Lässt sich die Datei gerade nicht lesen, versucht es das nächste Laden wieder.
+        match stand.and_then(|_| std::fs::read(eingaben.join(name)).ok()) {
+            Some(t) => Self::neu(pdf, serde_json::from_slice(&t).ok(), stand),
+            None => Self::neu(pdf, None, None),
         }
     }
 }
@@ -140,7 +158,11 @@ fn datei() -> PathBuf {
 
 /// Eingaben zu einer Rechnung: Aus dem PDF ließen sie sich nicht vollständig zurücklesen.
 fn eingabe_datei(name: &str) -> PathBuf {
-    datei().with_file_name("rechnungen").join(format!("{name}.json"))
+    eingaben_ordner().join(format!("{name}.json"))
+}
+
+fn eingaben_ordner() -> PathBuf {
+    datei().with_file_name("rechnungen")
 }
 
 /// Eine angefangene Rechnung übersteht damit den Neustart nach einem Update.
@@ -148,21 +170,54 @@ fn entwurf_datei() -> PathBuf {
     datei().with_file_name("entwurf.json")
 }
 
-fn liste_laden(ordner: &Path) -> Vec<Eintrag> {
-    let mut liste: Vec<Eintrag> = std::fs::read_dir(ordner)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|d| d.path())
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pdf")))
-        .map(|pdf| {
-            let name = pdf.file_stem().unwrap_or_default().to_string_lossy();
-            let eingabe: Option<Eingabe> = std::fs::read(eingabe_datei(&name)).ok().and_then(|t| serde_json::from_slice(&t).ok());
-            let betrag = eingabe.as_ref().and_then(|e| berechne(e).ok()).map(|r| euro(r.brutto)).unwrap_or_default();
-            Eintrag { pdf, eingabe, betrag }
-        })
+/// Alle Rechnungen im Ordner, die neueste zuerst, und ob sich gegenüber `alt` etwas geändert hat.
+/// Jede Datei zu öffnen dauert mit Virenschutz lange, deshalb nur neue und geänderte.
+fn liste_laden(ordner: &Path, eingaben: &Path, alt: Vec<Eintrag>) -> (Vec<Eintrag>, bool) {
+    let dateien = |ordner: &Path, endung: &'static str| {
+        let alle = std::fs::read_dir(ordner).into_iter().flatten().flatten();
+        alle.filter(move |d| d.path().extension().is_some_and(|x| x.eq_ignore_ascii_case(endung)))
+    };
+    // Windows unterscheidet bei Dateinamen nicht zwischen Groß- und Kleinschreibung.
+    let name = |p: &Path| {
+        let n = p.file_stem().unwrap_or_default().to_string_lossy();
+        if cfg!(windows) { n.to_lowercase() } else { n.into_owned() }
+    };
+    let staende: HashMap<String, Stand> = dateien(eingaben, "json")
+        .filter_map(|d| d.metadata().and_then(|m| Ok((name(&d.path()), (m.modified()?, m.len())))).ok())
         .collect();
+    let mut alt: HashMap<PathBuf, Eintrag> = alt.into_iter().map(|x| (x.pdf.clone(), x)).collect();
+    let (mut liste, mut neu) = (vec![], vec![]);
+    for pdf in dateien(ordner, "pdf").map(|d| d.path()) {
+        let stand = staende.get(&name(&pdf)).copied();
+        match alt.remove(&pdf).filter(|x| x.stand == stand) {
+            Some(x) => liste.push(x),
+            None => neu.push((pdf, stand)),
+        }
+    }
+    let geaendert = !neu.is_empty() || !alt.is_empty();
+    let je_faden = neu.len().div_ceil(std::thread::available_parallelism().map_or(4, |n| n.get().max(4))).max(1);
+    std::thread::scope(|s| {
+        let lesen = |teil: &[(PathBuf, Option<Stand>)]| teil.iter().map(|(pdf, stand)| Eintrag::lesen(pdf.clone(), eingaben, *stand)).collect::<Vec<_>>();
+        let faeden: Vec<_> = neu.chunks(je_faden).map(|teil| s.spawn(move || lesen(teil))).collect();
+        for f in faeden {
+            liste.extend(f.join().unwrap());
+        }
+    });
     liste.sort_by(|a, b| b.pdf.cmp(&a.pdf));
+    (liste, geaendert)
+}
+
+/// Beim Start: mit dem Stand vom letzten Mal, damit auch tausende Rechnungen sofort da sind.
+fn liste_starten(ordner: &Path) -> Vec<Eintrag> {
+    let merker = datei().with_file_name("liste.json");
+    let alt = std::fs::read(&merker).ok().and_then(|t| serde_json::from_slice::<(String, Vec<Eintrag>)>(&t).ok());
+    // Eine andere Version rechnet vielleicht anders.
+    let alt = alt.filter(|(version, _)| version == update::VERSION).map(|(_, l)| l).unwrap_or_default();
+    let (liste, geaendert) = liste_laden(ordner, &eingaben_ordner(), alt);
+    if geaendert && let Ok(t) = serde_json::to_vec(&(update::VERSION, &liste)) {
+        // Klappt das nicht, liest der nächste Start eben wieder alles.
+        let _ = schreiben(&merker, &t);
+    }
     liste
 }
 
@@ -480,10 +535,66 @@ fn steuer_text(enthalten: u32, ust: u32) -> String {
     }
 }
 
-/// Jedes Wort muss vorkommen, Groß- und Kleinschreibung ist egal.
-fn passt(text: &str, suche: &str) -> bool {
-    let text = text.to_lowercase();
-    suche.to_lowercase().split_whitespace().all(|wort| text.contains(wort))
+/// Jedes Wort muss vorkommen, Groß- und Kleinschreibung ist egal. `text` liefert Kleinbuchstaben.
+fn treffer<'a, T, S: AsRef<str>>(alle: &'a [T], suche: &str, text: impl Fn(&'a T) -> S) -> Vec<(usize, &'a T)> {
+    let suche = suche.to_lowercase();
+    let worte: Vec<&str> = suche.split_whitespace().collect();
+    let passt = |x| {
+        let text = text(x);
+        worte.iter().all(|wort| text.as_ref().contains(wort))
+    };
+    alle.iter().enumerate().filter(|(_, x)| worte.is_empty() || passt(x)).collect()
+}
+
+/// Zeichnet nur die sichtbaren Zeilen, damit auch sehr lange Listen flüssig bleiben.
+/// Die anderen bekommen den Platz, den sie beim letzten Zeichnen hatten.
+fn zeilen<T>(ui: &mut egui::Ui, name: &str, alle: &[(usize, T)], abstand: f32, mut zeile: impl FnMut(&mut egui::Ui, usize, &T)) {
+    let id = ui.scope_id().with(name);
+    let mut hoehen: Vec<f32> = ui.data_mut(|d| d.remove_temp(id)).unwrap_or_default();
+    hoehen.resize(alle.iter().map(|x| x.0 + 1).max().unwrap_or(0).max(hoehen.len()), 0.0);
+    // Noch nie gezeichnete Zeilen: so hoch wie die erste bekannte
+    let ueblich = hoehen.iter().copied().find(|h| *h > 0.0).unwrap_or(ui.spacing().interact_size.y + abstand);
+    let hoehe = |h: f32| if h > 0.0 { h } else { ueblich };
+    // Oben und unten etwas mehr, damit die Tabulatortaste immer eine nächste Zeile findet.
+    let sicht = ui.clip_rect().expand(2.0 * ueblich);
+    let (links, mut y) = (ui.cursor().left(), ui.cursor().top());
+    let mut platz = egui::Rect::from_min_size(egui::pos2(links, y), vec2(0.0, 0.0));
+    for (n, (i, x)) in alle.iter().enumerate() {
+        let h = hoehe(hoehen[*i]);
+        if y + h >= sicht.top() && y <= sicht.bottom() {
+            let rand = egui::Rect::from_min_size(egui::pos2(links, y), vec2(ui.available_width(), h));
+            let grund = ui.painter().add(egui::Shape::Noop);
+            // Feste Kennung je Zeile, sonst verliert ein Knopf beim Blättern den Fokus.
+            let mut innen = ui.new_child(egui::UiBuilder::new().scope_id(id.with(*i)).max_rect(rand.shrink2(vec2(0.0, abstand / 2.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            innen.spacing_mut().item_spacing.x = 18.0;
+            zeile(&mut innen, *i, x);
+            let belegt = innen.min_rect();
+            hoehen[*i] = belegt.height() + abstand;
+            platz |= belegt;
+            if n % 2 == 1 {
+                let streifen = egui::Rect::from_min_max(rand.min, egui::pos2(belegt.right(), rand.bottom())).expand2(vec2(4.0, 0.0));
+                ui.painter().set(grund, egui::Shape::rect_filled(streifen, 2.0, ui.visuals().faint_bg_color));
+            }
+        }
+        y += h;
+    }
+    platz.max.y = y;
+    ui.allocate_rect(platz, Sense::hover());
+    ui.data_mut(|d| d.insert_temp(id, hoehen));
+}
+
+/// Das Element mit dem Tastaturfokus, sobald es in diesem Bild gezeichnet ist.
+fn gezeichneter_fokus(ctx: &egui::Context) -> Option<egui::Response> {
+    let id = ctx.memory(|m| m.focused())?;
+    ctx.viewport(|v| v.this_pass.widgets.contains(id)).then(|| ctx.read_response(id)).flatten()
+}
+
+/// Feste Breite, damit die Spalten beim Blättern nicht springen. Zu langer Text erscheint beim Zeigen ganz.
+fn spalte(ui: &mut egui::Ui, breite: f32, text: impl Into<egui::WidgetText>) {
+    ui.allocate_ui_with_layout(vec2(breite, ui.spacing().interact_size.y), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_width(breite);
+        ui.add(egui::Label::new(text).truncate());
+    });
 }
 
 /// Filtert die Liste darunter schon beim Tippen.
@@ -505,9 +616,8 @@ fn empfaenger_wahl(ui: &mut egui::Ui, suche: &mut String, alle: &[Gericht], wahl
     let breite = ui.available_width();
     let r = feld(ui, suche, "Auswählen oder Namen eintippen …", breite, fehler);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Empfänger suchen"));
-    let treffer: Vec<&Gericht> = alle.iter().filter(|g| passt(&empfaenger_text(g), suche)).collect();
     let eingabe = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    if eingabe && !suche.trim().is_empty() && let Some(g) = treffer.first() {
+    if eingabe && !suche.trim().is_empty() && let Some((_, g)) = treffer(alle, suche, empfaenger_text).first() {
         *wahl = (*g).clone();
         suche.clear();
     }
@@ -520,12 +630,13 @@ fn empfaenger_wahl(ui: &mut egui::Ui, suche: &mut String, alle: &[Gericht], wahl
     };
     let offen = Popup::from_response(&r).id(r.id.with("liste")).open_memory(befehl).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(breite - ui.spacing().menu_margin.sum().x);
+        let treffer = treffer(alle, suche, empfaenger_text);
         if treffer.is_empty() {
             ui.label("Kein gespeicherter Empfänger passt dazu.");
         }
         egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
             ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-                for g in treffer {
+                for (_, g) in treffer {
                     if ui.selectable_label(g == wahl, format!("{} ({})", g.name, g.ort)).clicked() {
                         *wahl = g.clone();
                         suche.clear();
@@ -542,7 +653,7 @@ fn empfaenger_wahl(ui: &mut egui::Ui, suche: &mut String, alle: &[Gericht], wahl
 }
 
 fn empfaenger_text(g: &Gericht) -> String {
-    format!("{} {} {}", g.name, anschrift(g), g.leitweg_id)
+    format!("{} {} {}", g.name, anschrift(g), g.leitweg_id).to_lowercase()
 }
 
 fn anschrift(g: &Gericht) -> String {
@@ -642,7 +753,7 @@ impl App {
             self.daten_uebernehmen();
         }
         if matches!(seite, Seite::Liste | Seite::Rechnung) {
-            self.liste = liste_laden(Path::new(self.s.ordner.trim()));
+            self.liste_auffrischen();
         }
         self.seite = seite;
         self.suche.clear();
@@ -716,6 +827,10 @@ impl App {
         self.status = status;
         // Beim Ändern gilt, was in der Rechnung steht.
         self.bisher_auto = if self.vorhanden.is_some() { self.summe_fruehere().1 } else { 0 };
+    }
+
+    fn liste_auffrischen(&mut self) {
+        (self.liste, _) = liste_laden(Path::new(self.s.ordner.trim()), &eingaben_ordner(), std::mem::take(&mut self.liste));
     }
 
     /// Frühere Rechnungen zum Aktenzeichen im Formular und die Summe ihrer Zeit in Minuten.
@@ -1091,45 +1206,41 @@ impl App {
                 return;
             }
             suchfeld(ui, &mut self.suche, "Nummer, Datum, Empfänger oder Betrag");
-            let treffer: Vec<&Eintrag> = self.liste.iter().filter(|x| passt(&x.text(), &self.suche)).collect();
+            let treffer = treffer(&self.liste, &self.suche, |x| &x.text);
             if treffer.is_empty() {
                 ui.label(format!("Keine Rechnung passt zu „{}“.", self.suche.trim()));
                 return;
             }
-            egui::Grid::new("liste").num_columns(7).striped(true).spacing([18.0, 10.0]).show(ui, |ui| {
-                for k in ["Nummer", "Datum", "Empfänger", "Betrag"] {
-                    ui.label(fett(k, 16.0));
+            const BREITEN: [f32; 4] = [120.0, 95.0, 330.0, 100.0];
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 18.0;
+                for (k, breite) in ["Nummer", "Datum", "Empfänger", "Betrag"].into_iter().zip(BREITEN) {
+                    spalte(ui, breite, fett(k, 16.0));
                 }
-                ui.end_row();
-                for x in treffer {
-                    match &x.eingabe {
-                        Some(e) => {
-                            ui.label(&e.nummer);
-                            ui.label(&e.datum);
-                            ui.scope(|ui| {
-                                ui.set_width(330.0);
-                                ui.add(egui::Label::new(&e.gericht.name).truncate());
-                            });
-                        }
-                        None => {
-                            ui.label(x.pdf.file_stem().unwrap_or_default().to_string_lossy());
-                            ui.label("");
-                            hinweis(ui, FREMD);
-                        }
+            });
+            zeilen(ui, "liste", &treffer, 10.0, |ui, _, x| {
+                match &x.eingabe {
+                    Some(e) => {
+                        spalte(ui, BREITEN[0], &e.nummer);
+                        spalte(ui, BREITEN[1], &e.datum);
+                        spalte(ui, BREITEN[2], &e.gericht.name);
                     }
-                    ui.label(&x.betrag);
-                    if knopf(ui, "Ansehen").clicked() {
-                        oeffnen = Some(x.pdf.clone());
+                    None => {
+                        spalte(ui, BREITEN[0] + 18.0 + BREITEN[1], x.pdf.file_stem().unwrap_or_default().to_string_lossy());
+                        spalte(ui, BREITEN[2], RichText::new(FREMD).color(GRAU));
                     }
-                    if let Some(e) = &x.eingabe {
-                        if knopf(ui, "Ändern").on_hover_text("Fehler in einer noch nicht verschickten Rechnung korrigieren").clicked() {
-                            ziel = Some(Danach::Bearbeiten(Box::new(e.clone()), x.pdf.clone()));
-                        }
-                        if knopf(ui, "Als Vorlage").on_hover_text("Neue Rechnung mit denselben Angaben beginnen").clicked() {
-                            ziel = Some(Danach::Vorlage(Box::new(e.clone())));
-                        }
+                }
+                spalte(ui, BREITEN[3], &x.betrag);
+                if knopf(ui, "Ansehen").clicked() {
+                    oeffnen = Some(x.pdf.clone());
+                }
+                if let Some(e) = &x.eingabe {
+                    if knopf(ui, "Ändern").on_hover_text("Fehler in einer noch nicht verschickten Rechnung korrigieren").clicked() {
+                        ziel = Some(Danach::Bearbeiten(Box::new(e.clone()), x.pdf.clone()));
                     }
-                    ui.end_row();
+                    if knopf(ui, "Als Vorlage").on_hover_text("Neue Rechnung mit denselben Angaben beginnen").clicked() {
+                        ziel = Some(Danach::Vorlage(Box::new(e.clone())));
+                    }
                 }
             });
         });
@@ -1156,32 +1267,27 @@ impl App {
             } else {
                 suchfeld(ui, &mut self.suche, "Name, Anschrift oder Leitweg-ID");
             }
-            let treffer: Vec<(usize, &Gericht)> = self.s.gerichte.iter().enumerate()
-                .filter(|(_, g)| passt(&empfaenger_text(g), &self.suche)).collect();
+            let treffer = treffer(&self.s.gerichte, &self.suche, empfaenger_text);
             if treffer.is_empty() && !self.suche.is_empty() {
                 ui.label(format!("Kein Empfänger passt zu „{}“.", self.suche.trim()));
             }
-            egui::Grid::new("empfaenger").num_columns(5).striped(true).spacing([18.0, 12.0]).show(ui, |ui| {
-                for (i, g) in treffer {
-                    ui.vertical(|ui| {
-                        // Sonst bricht die Tabelle den Text auf Spaltenbreite um.
-                        ui.set_width(430.0);
-                        ui.label(fett(&g.name, 17.0));
-                        ui.label(anschrift(g));
-                        if !g.leitweg_id.is_empty() {
-                            hinweis(ui, format!("Leitweg-ID {}", g.leitweg_id));
-                        }
-                    });
-                    if knopf(ui, "Rechnung schreiben").clicked() {
-                        ziel = Some(Danach::Neu(g.clone()));
+            zeilen(ui, "empfaenger", &treffer, 12.0, |ui, i, g| {
+                ui.vertical(|ui| {
+                    ui.set_width(430.0);
+                    ui.label(fett(&g.name, 17.0));
+                    ui.label(anschrift(g));
+                    if !g.leitweg_id.is_empty() {
+                        hinweis(ui, format!("Leitweg-ID {}", g.leitweg_id));
                     }
-                    if knopf(ui, "Ändern …").clicked() {
-                        dialog = Some(Dialog::Empfaenger(Some(i), g.clone(), vec![]));
-                    }
-                    if knopf(ui, "Löschen …").clicked() {
-                        dialog = Some(Dialog::Loeschen(i));
-                    }
-                    ui.end_row();
+                });
+                if knopf(ui, "Rechnung schreiben").clicked() {
+                    ziel = Some(Danach::Neu((*g).clone()));
+                }
+                if knopf(ui, "Ändern …").clicked() {
+                    dialog = Some(Dialog::Empfaenger(Some(i), (*g).clone(), vec![]));
+                }
+                if knopf(ui, "Löschen …").clicked() {
+                    dialog = Some(Dialog::Loeschen(i));
                 }
             });
             ui.add_space(8.0);
@@ -1739,12 +1845,17 @@ impl eframe::App for App {
                 // Einen Punkt Luft: Bei krummen Schriftgrößen rundet egui den Inhalt sonst breiter als das Fenster,
                 // und unten erscheint eine Bildlaufleiste.
                 ui.set_width((ui.available_width().floor() - 1.0).clamp(mindestens, 1560.0));
+                let schon_da = gezeichneter_fokus(&ctx).is_some();
                 match self.seite {
                     Seite::Einrichtung => self.seite_einrichtung(ui),
                     Seite::Rechnung => self.seite_rechnung(ui),
                     Seite::Liste => self.seite_liste(ui),
                     Seite::Empfaenger => self.seite_empfaenger(ui),
                     Seite::Daten => self.seite_daten(ui),
+                }
+                // Beim Weiterschalten mit der Tastatur mitblättern. In den Listen entsteht so auch die nächste Zeile.
+                if !schon_da && let Some(f) = gezeichneter_fokus(&ctx) && f.gained_focus() {
+                    ui.scroll_to_rect(f.rect.expand(12.0), None);
                 }
             });
             // Nicht jeder achtet auf den Scrollbalken: Sagen, dass es weiter unten noch etwas gibt.
@@ -1763,7 +1874,7 @@ impl eframe::App for App {
             let wahl = rfd::FileDialog::new().set_parent(fenster).set_title("Ordner für die Rechnungen auswählen").set_directory(self.s.ordner.trim());
             if let Some(p) = wahl.pick_folder() {
                 self.s.ordner = p.display().to_string();
-                self.liste = liste_laden(&p);
+                self.liste_auffrischen();
                 self.status = if self.seite == Seite::Einrichtung { "" } else { "Neuer Ordner gespeichert. Schon erstellte Rechnungen bleiben im bisherigen Ordner." }.into();
                 self.daten_sichern();
             }
@@ -1859,7 +1970,7 @@ fn app_laden(ctx: &egui::Context) -> App {
         streng: false,
         schritt: 0,
         vorhanden: None,
-        liste: liste_laden(Path::new(s.ordner.trim())),
+        liste: liste_starten(Path::new(s.ordner.trim())),
         suche: String::new(),
         dialog: None,
         dialog_neu: false,
@@ -1906,13 +2017,47 @@ mod tests {
     #[test]
     fn suche_in_der_liste() {
         let (_, e) = beispiel();
-        let x = Eintrag { pdf: "Rechnung_2027-001.pdf".into(), eingabe: Some(e), betrag: "1.387,58 €".into() };
-        for ja in ["", "  ", "2027-0", "20.01", "landgericht", "MUSTERSTÄDT", "1.387", "1387,58", "land 2027"] {
-            assert!(passt(&x.text(), ja), "{ja}");
+        let findet = |x: &Eintrag, suche: &str| !treffer(std::slice::from_ref(x), suche, |x| &x.text).is_empty();
+        let x = Eintrag::neu("Rechnung_2027-001.pdf".into(), Some(e), None);
+        let betrag = x.betrag.replace('.', "");
+        for ja in ["", "  ", "2027-0", "20.01", "landgericht", "MUSTERSTÄDT", &x.betrag, &betrag, "land 2027"] {
+            assert!(findet(&x, ja), "{ja}");
         }
-        assert!(!passt(&x.text(), "amtsgericht") && !passt(&x.text(), "land 2026"));
-        let fremd = Eintrag { pdf: "Scan 12.pdf".into(), eingabe: None, betrag: String::new() };
-        assert!(passt(&fremd.text(), "scan") && !passt(&fremd.text(), "2027"));
+        assert!(!findet(&x, "amtsgericht") && !findet(&x, "land 2026"));
+        let fremd = Eintrag::neu("Scan 12.pdf".into(), None, None);
+        assert!(findet(&fremd, "scan") && !findet(&fremd, "2027"));
+    }
+
+    #[test]
+    fn liste_merkt_aenderungen() {
+        let ordner = std::env::temp_dir().join(format!("justizbeleg-liste-{}", std::process::id()));
+        let eingaben = ordner.join("eingaben");
+        std::fs::create_dir_all(&eingaben).unwrap();
+        let (_, mut e) = beispiel();
+        let schreibe = |name: &str, e: &Eingabe| std::fs::write(eingaben.join(format!("{name}.json")), serde_json::to_vec(e).unwrap()).unwrap();
+        for name in ["R_1", "R_2", "Fremd"] {
+            std::fs::write(ordner.join(format!("{name}.pdf")), "").unwrap();
+        }
+        schreibe("R_1", &e);
+        schreibe("R_2", &e);
+        let (liste, neu) = liste_laden(&ordner, &eingaben, vec![]);
+        let zeigt = |l: &[Eintrag]| l.iter().map(|x| (x.pdf.file_stem().unwrap().to_string_lossy().into_owned(), x.eingabe.as_ref().map(|e| e.nummer.clone()))).collect::<Vec<_>>();
+        let nr = |s: &str| Some(s.to_string());
+        assert!(neu);
+        assert_eq!(zeigt(&liste), [("R_2".into(), nr("2027-001")), ("R_1".into(), nr("2027-001")), ("Fremd".into(), None)]);
+        // Auch über die gemerkte Datei bleibt alles gleich, und nichts wird neu gelesen.
+        let liste: Vec<Eintrag> = serde_json::from_slice(&serde_json::to_vec(&liste).unwrap()).unwrap();
+        let (liste, neu) = liste_laden(&ordner, &eingaben, liste);
+        assert!(!neu && liste.len() == 3 && !liste[0].betrag.is_empty());
+        // Geändert, gelöscht und neu dazugekommen
+        e.nummer = "2027-0099".into();
+        schreibe("R_2", &e);
+        schreibe("Fremd", &e);
+        std::fs::remove_file(ordner.join("R_1.pdf")).unwrap();
+        let (liste, neu) = liste_laden(&ordner, &eingaben, liste);
+        assert!(neu);
+        assert_eq!(zeigt(&liste), [("R_2".into(), nr("2027-0099")), ("Fremd".into(), nr("2027-0099"))]);
+        std::fs::remove_dir_all(&ordner).unwrap();
     }
 
     #[test]
@@ -1936,27 +2081,51 @@ mod tests {
         let az = app.liste.iter().find_map(|x| x.eingabe.as_ref()).map(|e| e.aktenzeichen.clone()).unwrap_or_default();
         app.e.aktenzeichen = az;
         let mut fenster = eframe::Frame::_new_kittest();
-        for (name, seite, suche) in [
-            ("Rechnung", Seite::Rechnung, ""), ("Liste", Seite::Liste, ""), ("Liste Suche", Seite::Liste, "sozialgericht 19"),
-            ("Empfänger", Seite::Empfaenger, ""), ("Empfänger Suche", Seite::Empfaenger, "amts"), ("Daten", Seite::Daten, ""),
+        let mut zeit = 0.0;
+        let mut zeichne = |app: &mut App, tasten: &[egui::Key]| {
+            zeit += 1.0 / 60.0;
+            let taste = |&key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+            let eingabe = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Default::default(), vec2(1600.0, 900.0))),
+                time: Some(zeit),
+                events: tasten.iter().map(taste).collect(),
+                ..Default::default()
+            };
+            let t = std::time::Instant::now();
+            let bild = ctx.run_ui(eingabe, |ui| eframe::App::ui(app, ui, &mut fenster));
+            ctx.tessellate(bild.shapes, bild.pixels_per_point);
+            t.elapsed()
+        };
+        for (name, seite, suche, blaettern) in [
+            ("Rechnung", Seite::Rechnung, "", 0.0), ("Liste", Seite::Liste, "", 0.0), ("Liste Suche", Seite::Liste, "sozialgericht 19", 0.0),
+            ("Liste blättern", Seite::Liste, "", 9000.0), ("Empfänger", Seite::Empfaenger, "", 0.0), ("Empfänger Suche", Seite::Empfaenger, "amts", 0.0),
+            ("Empfänger blättern", Seite::Empfaenger, "", 900.0), ("Daten", Seite::Daten, "", 0.0),
         ] {
             app.seite = seite;
-            let mut zeiten = vec![];
-            for i in 0..12 {
-                app.suche = suche.into();
-                let eingabe = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(Default::default(), vec2(1600.0, 900.0))),
-                    time: Some(i as f64 / 60.0),
-                    ..Default::default()
-                };
-                let t = std::time::Instant::now();
-                let bild = ctx.run_ui(eingabe, |ui| eframe::App::ui(&mut app, ui, &mut fenster));
-                ctx.tessellate(bild.shapes, bild.pixels_per_point);
-                zeiten.push(t.elapsed());
-            }
+            let mut zeiten: Vec<_> = (0..12)
+                .map(|_| {
+                    app.suche = suche.into();
+                    app.blaettern = blaettern;
+                    zeichne(&mut app, &[])
+                })
+                .collect();
             let erstes = zeiten.remove(0);
             zeiten.sort();
-            println!("{name:16} erstes Bild {erstes:>10.2?}  Mittel {:>10.2?}  längstes {:>10.2?}", zeiten[5], zeiten[10]);
+            println!("{name:18} erstes Bild {erstes:>10.2?}  Mittel {:>10.2?}  längstes {:>10.2?}", zeiten[5], zeiten[10]);
         }
+        let t = std::time::Instant::now();
+        app.liste_auffrischen();
+        println!("Auffrischen: {:?}", t.elapsed());
+        // Auch Zeilen weit unten müssen sich nur mit der Tastatur erreichen lassen.
+        app.seite = Seite::Liste;
+        app.suche.clear();
+        let mut ziele = std::collections::HashSet::new();
+        for _ in 0..400 {
+            zeichne(&mut app, &[egui::Key::Tab]);
+            (0..30).for_each(|_| _ = zeichne(&mut app, &[]));
+            ziele.extend(ctx.memory(|m| m.focused()));
+        }
+        println!("Mit der Tabulatortaste erreicht: {}", ziele.len());
+        assert!(ziele.len() > 300);
     }
 }
