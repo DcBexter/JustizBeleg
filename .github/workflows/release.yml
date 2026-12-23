@@ -32,6 +32,8 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked
+        env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
 
   bauen:
     strategy:
