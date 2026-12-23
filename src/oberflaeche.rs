@@ -1570,9 +1570,9 @@ impl App {
 
     fn schritt_willkommen(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.add(egui::Image::new(&self.logo).fit_to_exact_size(vec2(84.0, 84.0)));
+            ui.add(egui::Image::new(&self.logo).fit_to_exact_size(vec2(96.0, 96.0)));
             ui.vertical(|ui| {
-                ui.add_space(14.0);
+                ui.add_space(20.0);
                 ui.label(fett("Willkommen!", 30.0));
                 ui.label(format!("In wenigen Schritten ist alles für die Rechnungen bereit. Zum Beginnen auf den blauen Knopf „{EINRICHTUNG_STARTEN}“ klicken."));
             });
@@ -1612,7 +1612,7 @@ impl App {
             }
             ui.horizontal(|ui| {
                 ui.label("1.  Ganz unten am Bildschirm dieses Symbol suchen:");
-                ui.add(egui::Image::new(&self.logo).fit_to_exact_size(vec2(40.0, 40.0)));
+                ui.add(egui::Image::new(&self.logo).fit_to_exact_size(vec2(32.0, 32.0)));
             });
             ui.label("2.  Mit der rechten Maustaste darauf klicken.");
             ui.label("3.  „An Taskleiste anheften“ auswählen.");
@@ -1925,7 +1925,7 @@ impl App {
     fn dialog_ueber(&mut self, ui: &mut egui::Ui, neu: bool) -> bool {
         let mut offen = true;
         ui.horizontal(|ui| {
-            ui.add(egui::Image::new(&self.logo).fit_to_exact_size(vec2(72.0, 72.0)));
+            ui.add(egui::Image::new(&self.logo).fit_to_exact_size(vec2(64.0, 64.0)));
             ui.vertical(|ui| {
                 ui.label(fett(NAME, 25.0));
                 ui.label(format!("Version {}", update::VERSION));
@@ -2196,6 +2196,7 @@ fn schriften() -> egui::FontDefinitions {
     fonts
 }
 
+/// Pixelgrafik auf einem Raster von 32 × 32. In der Oberfläche nur in Vielfachen von 32 zeigen, sonst werden die Pixel ungleich groß.
 fn symbolbild() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../assets/symbol.png")).unwrap_or_default()
 }
