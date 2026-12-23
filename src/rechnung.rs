@@ -35,6 +35,8 @@ pub struct Stammdaten {
     /// Zeitpunkt der letzten Update-Suche (Unix-Sekunden) und die dabei gefundene neue Version.
     pub update_geprueft: i64,
     pub update_version: String,
+    /// Was seit der installierten Version neu ist, als Markdown.
+    pub update_neues: String,
     pub ohne_update_suche: bool,
     /// Die Einrichtung beim ersten Start ist durchlaufen oder übersprungen.
     pub eingerichtet: bool,

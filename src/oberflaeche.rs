@@ -116,8 +116,8 @@ enum Dialog {
 
 /// Ergebnis der Arbeit im Hintergrund.
 enum Meldung {
-    /// Von Hand angestoßen?, neue Version
-    Gesucht(bool, Result<Option<String>, String>),
+    /// Von Hand angestoßen?, neue Version und was sie bringt
+    Gesucht(bool, Result<Option<(String, String)>, String>),
     Versionen(Result<Vec<(String, String)>, String>),
     Installiert(Result<PathBuf, String>),
     /// Die neue Version läuft, dieses Fenster kann zu.
@@ -300,6 +300,36 @@ fn symbol_text(zeichen: &str, groesse: f32, farbe: Color32) -> RichText {
 
 fn hinweis(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.label(RichText::new(text).color(GRAU));
+}
+
+/// Zeigt die Beschreibung eines Releases.
+// ponytail: nur Überschriften, Aufzählungen und Fettschrift. Mehr kommt in den Beschreibungen nicht vor.
+fn markdown(ui: &mut egui::Ui, text: &str) {
+    // Sonst ist jede Zeile einer Aufzählung so hoch wie eine Schaltfläche.
+    ui.spacing_mut().interact_size.y = 0.0;
+    let absatz = |ui: &mut egui::Ui, zeile: &str| {
+        let mut job = egui::text::LayoutJob::default();
+        // Zwischen zwei ** steht jeder zweite Teil.
+        for (i, teil) in zeile.replace('`', "").split("**").enumerate() {
+            let teil = if i % 2 == 1 { fett(teil, 16.0) } else { RichText::new(teil).size(16.0) };
+            teil.append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::BOTTOM);
+        }
+        // In einer waagerechten Zeile bricht egui sonst nicht um, und der Dialog wächst über das Fenster hinaus.
+        ui.add(egui::Label::new(job).wrap());
+    };
+    for zeile in text.lines().map(str::trim).filter(|z| !z.is_empty()) {
+        if let Some(titel) = zeile.strip_prefix('#') {
+            ui.add_space(4.0);
+            ui.label(fett(titel.trim_start_matches('#').trim(), 18.0));
+        } else if let Some(punkt) = zeile.strip_prefix("- ").or_else(|| zeile.strip_prefix("* ")) {
+            ui.horizontal_top(|ui| {
+                ui.label(RichText::new("•").size(16.0));
+                absatz(ui, punkt);
+            });
+        } else {
+            absatz(ui, zeile);
+        }
+    }
 }
 
 fn hauptknopf(ui: &mut egui::Ui, text: &str) -> egui::Response {
@@ -1111,14 +1141,15 @@ impl App {
         let Some(m) = self.hintergrund.as_ref().and_then(|h| h.try_recv().ok()) else { return };
         self.hintergrund = None;
         match m {
-            Meldung::Gesucht(von_hand, Ok(version)) => {
+            Meldung::Gesucht(von_hand, Ok(gefunden)) => {
                 self.s.update_geprueft = chrono::Utc::now().timestamp();
-                self.s.update_version = version.clone().unwrap_or_default();
+                (self.s.update_version, self.s.update_neues) = gefunden.unwrap_or_default();
                 self.daten_sichern();
                 if von_hand {
-                    self.zeige(match version {
-                        Some(v) => Dialog::Update(v),
-                        None => Dialog::Hinweis("Alles aktuell".into(), vec![format!("Version {} ist die neueste.", update::VERSION)]),
+                    self.zeige(if self.s.update_version.is_empty() {
+                        Dialog::Hinweis("Alles aktuell".into(), vec![format!("Version {} ist die neueste.", update::VERSION)])
+                    } else {
+                        Dialog::Update(self.s.update_version.clone())
                     });
                 }
             }
@@ -1949,6 +1980,14 @@ impl App {
         dialog_kopf(ui, symbol::LADEN, BLAU, &format!("Version {version} ist da"));
         ui.label(format!("Installiert ist Version {}. Das Programm lädt die neue Version und startet dann von selbst neu.", update::VERSION));
         ui.label("Alle Rechnungen und Angaben bleiben erhalten, auch eine angefangene Rechnung.");
+        if !self.s.update_neues.is_empty() {
+            ui.add_space(10.0);
+            egui::Frame::new().fill(HINTERGRUND).corner_radius(6).inner_margin(12).show(ui, |ui| {
+                // Bei großer Schrift oder kleinem Fenster müssen die Knöpfe darunter sichtbar bleiben.
+                let hoehe = (ui.ctx().content_rect().height() - 340.0).clamp(80.0, 240.0);
+                egui::ScrollArea::vertical().max_height(hoehe).auto_shrink([false, true]).show(ui, |ui| markdown(ui, &self.s.update_neues));
+            });
+        }
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             if haupt(ui, "Jetzt installieren", neu) {
@@ -2207,7 +2246,9 @@ fn app_laden(ctx: &egui::Context) -> App {
     s.saetze_vorbelegen();
     if !update::ist_neuer(&s.update_version, update::VERSION) {
         s.update_version.clear();
+        s.update_neues.clear();
     }
+    update::neues_kuerzen(&mut s.update_neues, update::VERSION);
     if s.zoom > 0.0 {
         ctx.set_zoom_factor(s.zoom);
     }
