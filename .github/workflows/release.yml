@@ -33,8 +33,8 @@ jobs:
       - run: rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          prefix-key: messung
-      - run: cargo test --locked -v
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --locked
 
   bauen:
     strategy:
@@ -57,7 +57,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          prefix-key: messung
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --release --locked
       - name: Beispielrechnungen mit dem fertigen Programm erzeugen
         run: |
