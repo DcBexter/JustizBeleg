@@ -40,6 +40,7 @@ Zum Nachlesen: [§ 8](https://www.gesetze-im-internet.de/jveg/__8.html) Rundung,
 ## Gut zu wissen
 
 - **Nicht möglich:** Rechnungen ohne Umsatzsteuer (etwa Kleinunternehmer), ins Ausland oder in anderen Währungen, Gutschriften und Anzahlungen.
+- **Dunkle Darstellung:** richtet sich nach dem System und lässt sich unter **Meine Daten → Darstellung** fest einstellen.
 - **Datenschutz:** Alle Angaben und Rechnungen bleiben auf dem eigenen Computer. Ins Internet geht das Programm nur, um bei GitHub nach Updates zu suchen. Das lässt sich unter **Über** abschalten.
 - **Entfernen:** in Windows unter **Einstellungen → Apps**, in Ubuntu und Debian mit `sudo apt remove justizbeleg`, in Fedora mit `sudo dnf remove justizbeleg`, in openSUSE mit `sudo zypper remove justizbeleg`, sonst die Programmdatei löschen. Die eigenen Angaben bleiben erhalten, sie liegen alle in einem Ordner: `%APPDATA%\JustizBeleg`, unter Linux in `~/.config/JustizBeleg`.
 - Privates Projekt, kein Angebot der Justiz und kein Ersatz für eine Steuerberatung.

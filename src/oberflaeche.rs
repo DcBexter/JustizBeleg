@@ -11,13 +11,68 @@ use std::sync::{Arc, mpsc};
 
 const NAME: &str = "JustizBeleg";
 const EINRICHTUNG_STARTEN: &str = "Einrichtung starten";
-const ROT: Color32 = Color32::from_rgb(180, 30, 30);
-const GRUEN: Color32 = Color32::from_rgb(15, 105, 45);
-const BLAU: Color32 = Color32::from_rgb(0, 95, 184);
-const HELLBLAU: Color32 = Color32::from_rgb(204, 228, 247);
-const GRAU: Color32 = Color32::from_gray(70);
-const HINTERGRUND: Color32 = Color32::from_gray(243);
-const RAND: Color32 = Color32::from_gray(185);
+/// Füllung der wichtigsten Schaltflächen, darauf steht weiße Schrift. In beiden Farbschemata gleich.
+const KNOPFBLAU: Color32 = Color32::from_rgb(0, 95, 184);
+
+struct Farben {
+    rot: Color32,
+    gruen: Color32,
+    /// Symbole, Links und Rahmen
+    blau: Color32,
+    /// Ausgewähltes
+    hellblau: Color32,
+    text: Color32,
+    grau: Color32,
+    /// Platzhalter, Rahmen der Eingabefelder und alles, was gerade nicht geht
+    blass: Color32,
+    hintergrund: Color32,
+    /// Karten und Leisten
+    flaeche: Color32,
+    rand: Color32,
+    /// Knopf im Menüband unter dem Mauszeiger
+    schwebt: Color32,
+    knopf: Color32,
+    knopf_schwebt: Color32,
+    fokus: Color32,
+}
+
+static HELL: Farben = Farben {
+    rot: Color32::from_rgb(180, 30, 30),
+    gruen: Color32::from_rgb(15, 105, 45),
+    blau: KNOPFBLAU,
+    hellblau: Color32::from_rgb(204, 228, 247),
+    text: Color32::from_gray(20),
+    grau: Color32::from_gray(70),
+    blass: Color32::from_gray(105),
+    hintergrund: Color32::from_gray(243),
+    flaeche: Color32::WHITE,
+    rand: Color32::from_gray(185),
+    schwebt: Color32::from_gray(232),
+    knopf: Color32::from_gray(251),
+    knopf_schwebt: Color32::from_rgb(229, 241, 251),
+    fokus: Color32::from_rgb(0, 60, 120),
+};
+
+static DUNKEL: Farben = Farben {
+    rot: Color32::from_rgb(255, 135, 125),
+    gruen: Color32::from_rgb(115, 210, 140),
+    blau: Color32::from_rgb(115, 185, 250),
+    hellblau: Color32::from_rgb(25, 62, 98),
+    text: Color32::from_gray(235),
+    grau: Color32::from_gray(190),
+    blass: Color32::from_gray(165),
+    hintergrund: Color32::from_gray(24),
+    flaeche: Color32::from_gray(36),
+    rand: Color32::from_gray(75),
+    schwebt: Color32::from_gray(56),
+    knopf: Color32::from_gray(48),
+    knopf_schwebt: Color32::from_rgb(36, 56, 78),
+    fokus: Color32::from_rgb(165, 212, 255),
+};
+
+fn farben(ui: &egui::Ui) -> &'static Farben {
+    if ui.visuals().dark_mode { &DUNKEL } else { &HELL }
+}
 
 /// Zeichen aus der Symbolschrift Phosphor. Neue Symbole müssen erst in die Auswahl unter `assets`.
 mod symbol {
@@ -299,7 +354,7 @@ fn symbol_text(zeichen: &str, groesse: f32, farbe: Color32) -> RichText {
 }
 
 fn hinweis(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.label(RichText::new(text).color(GRAU));
+    ui.label(RichText::new(text).color(farben(ui).grau));
 }
 
 /// Zeigt die Beschreibung eines Releases.
@@ -333,7 +388,7 @@ fn markdown(ui: &mut egui::Ui, text: &str) {
 }
 
 fn hauptknopf(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    ui.add(egui::Button::new(fett(text, 19.0).color(Color32::WHITE)).fill(BLAU).min_size(vec2(130.0, 44.0)))
+    ui.add(egui::Button::new(fett(text, 19.0).color(Color32::WHITE)).fill(KNOPFBLAU).min_size(vec2(130.0, 44.0)))
 }
 
 fn knopf(ui: &mut egui::Ui, text: &str) -> egui::Response {
@@ -341,7 +396,7 @@ fn knopf(ui: &mut egui::Ui, text: &str) -> egui::Response {
 }
 
 fn karte(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new().fill(Color32::WHITE).stroke(Stroke::new(1.0, RAND)).corner_radius(8).inner_margin(16).show(ui, |ui| {
+    egui::Frame::new().fill(farben(ui).flaeche).stroke(Stroke::new(1.0, farben(ui).rand)).corner_radius(8).inner_margin(16).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(fett(titel, 21.0));
         ui.add_space(6.0);
@@ -354,11 +409,11 @@ fn karte(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)) {
 fn bandknopf(ui: &mut egui::Ui, zeichen: &str, titel: &str, gewaehlt: bool, an: bool) -> bool {
     let (rect, r) = ui.allocate_exact_size(vec2(96.0, 84.0), if an { Sense::click() } else { Sense::hover() });
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, an, gewaehlt, titel.replace('\n', " ")));
-    let fuellung = if gewaehlt { HELLBLAU } else if an && r.hovered() { Color32::from_gray(232) } else { Color32::TRANSPARENT };
-    let rahmen = if r.has_focus() { Stroke::new(2.0, BLAU) } else { Stroke::NONE };
+    let fuellung = if gewaehlt { farben(ui).hellblau } else if an && r.hovered() { farben(ui).schwebt } else { Color32::TRANSPARENT };
+    let rahmen = if r.has_focus() { Stroke::new(2.0, farben(ui).blau) } else { Stroke::NONE };
     let p = ui.painter();
     p.rect(rect, 6.0, fuellung, rahmen, egui::StrokeKind::Inside);
-    let (farbe, text) = if an { (BLAU, Color32::from_gray(20)) } else { (Color32::from_gray(110), Color32::from_gray(100)) };
+    let (farbe, text) = if an { (farben(ui).blau, farben(ui).text) } else { (farben(ui).blass, farben(ui).blass) };
     p.text(rect.center_top() + vec2(0.0, 22.0), Align2::CENTER_CENTER, zeichen, FontId::new(32.0, FontFamily::Name("symbole".into())), farbe);
     for (i, zeile) in titel.split('\n').enumerate() {
         p.text(rect.center_top() + vec2(0.0, 50.0 + 19.0 * i as f32), Align2::CENTER_CENTER, zeile, FontId::proportional(15.5), text);
@@ -373,7 +428,7 @@ fn bandgruppe(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)
             inhalt(ui);
         }).response.rect.width();
         ui.allocate_ui_with_layout(vec2(breite, 18.0), egui::Layout::top_down(egui::Align::Center), |ui| {
-            ui.label(RichText::new(titel).size(14.0).color(GRAU));
+            ui.label(RichText::new(titel).size(14.0).color(farben(ui).grau));
         });
     });
 }
@@ -383,10 +438,10 @@ fn feld(ui: &mut egui::Ui, wert: &mut String, hinweis: &str, breite: f32, fehler
     ui.scope(|ui| {
         let rot = fehler.is_some();
         if rot {
-            ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(2.0, ROT);
+            ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(2.0, farben(ui).rot);
         }
         // Feste Größe: In Tabellen würde das Feld sonst auf die Breite der Überschrift schrumpfen.
-        let r = ui.add_sized([breite, 38.0], egui::TextEdit::singleline(wert).hint_text(RichText::new(hinweis).color(Color32::from_gray(105))).align(egui::Align2::LEFT_CENTER));
+        let r = ui.add_sized([breite, 38.0], egui::TextEdit::singleline(wert).hint_text(RichText::new(hinweis).color(farben(ui).blass)).align(egui::Align2::LEFT_CENTER));
         if rot {
             zum_fehler(ui, &r);
         }
@@ -403,7 +458,7 @@ fn zeile(ui: &mut egui::Ui, name: &str, wert: &mut String, hinweis: &str, breite
         feld(ui, wert, hinweis, breite, fehler.clone()).labelled_by(l.id);
         // Rot allein reicht nicht, wenn jemand Farben schlecht unterscheidet.
         if let Some(f) = fehler {
-            ui.label(RichText::new(f).color(ROT));
+            ui.label(RichText::new(f).color(farben(ui).rot));
         }
     });
     ui.end_row();
@@ -474,7 +529,7 @@ fn datum_feld(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id, streng: boo
 }
 
 fn symbolknopf(ui: &mut egui::Ui, zeichen: &str, name: &str) -> egui::Response {
-    let r = ui.add(egui::Button::new(symbol_text(zeichen, 22.0, BLAU)).min_size(vec2(38.0, 38.0))).on_hover_text(name);
+    let r = ui.add(egui::Button::new(symbol_text(zeichen, 22.0, farben(ui).blau)).min_size(vec2(38.0, 38.0))).on_hover_text(name);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     r
 }
@@ -504,20 +559,20 @@ fn kalender(ui: &mut egui::Ui, monat: &mut NaiveDate, gewaehlt: Option<NaiveDate
     });
     egui::Grid::new("tage").spacing([2.0, 2.0]).min_col_width(TAG.x).show(ui, |ui| {
         for t in ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"] {
-            ui.add_sized([TAG.x, 24.0], egui::Label::new(RichText::new(t).color(GRAU)));
+            ui.add_sized([TAG.x, 24.0], egui::Label::new(RichText::new(t).color(farben(ui).grau)));
         }
         ui.end_row();
         for (i, tag) in kalendertage(*monat).enumerate() {
             let farbe = if Some(tag) == gewaehlt {
                 Color32::WHITE
             } else if tag.month() == monat.month() {
-                Color32::from_gray(20)
+                farben(ui).text
             } else {
-                Color32::from_gray(115)
+                farben(ui).blass
             };
             let knopf = egui::Button::new(RichText::new(tag.day().to_string()).color(farbe))
-                .fill(if Some(tag) == gewaehlt { BLAU } else { Color32::WHITE })
-                .stroke(if tag == heute { Stroke::new(2.0, BLAU) } else { Stroke::NONE });
+                .fill(if Some(tag) == gewaehlt { KNOPFBLAU } else { farben(ui).flaeche })
+                .stroke(if tag == heute { Stroke::new(2.0, farben(ui).blau) } else { Stroke::NONE });
             let r = ui.add_sized(TAG, knopf);
             r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, Some(tag) == gewaehlt, datum_text(tag)));
             if r.clicked() {
@@ -767,6 +822,23 @@ fn ordner_karte(ui: &mut egui::Ui, s: &Stammdaten) -> bool {
     waehlen
 }
 
+fn farbschema(dunkel: Option<bool>) -> egui::ThemePreference {
+    dunkel.map_or(egui::ThemePreference::System, |d| egui::Theme::from_dark_mode(d).into())
+}
+
+fn darstellung_karte(ui: &mut egui::Ui, s: &mut Stammdaten) {
+    karte(ui, "Darstellung", |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 24.0;
+            for (wert, name) in [(None, "Wie im System eingestellt"), (Some(false), "Hell"), (Some(true), "Dunkel")] {
+                if ui.radio_value(&mut s.dunkel, wert, name).changed() {
+                    ui.ctx().set_theme(farbschema(wert));
+                }
+            }
+        });
+    });
+}
+
 // ---- Programm ----
 
 const LISTE_BREITEN: [f32; 4] = [120.0, 95.0, 330.0, 100.0];
@@ -780,7 +852,8 @@ fn listenzeile(ui: &mut egui::Ui, x: &Eintrag, oeffnen: &mut Option<PathBuf>, zi
         }
         None => {
             spalte(ui, LISTE_BREITEN[0] + 18.0 + LISTE_BREITEN[1], x.pdf.file_stem().unwrap_or_default().to_string_lossy());
-            spalte(ui, LISTE_BREITEN[2], RichText::new(FREMD).color(GRAU));
+            let fremd = RichText::new(FREMD).color(farben(ui).grau);
+            spalte(ui, LISTE_BREITEN[2], fremd);
         }
     }
     spalte(ui, LISTE_BREITEN[3], &x.betrag);
@@ -845,7 +918,7 @@ fn einleitung_feld(ui: &mut egui::Ui, e: &mut Eingabe) {
     let mut text = e.einleitung_sichtbar();
     // Feste Id: Das Namensfeld darüber kann beim Tippen verschwinden.
     let mut feld = egui::TextEdit::multiline(&mut text).id(egui::Id::unique("einleitung")).desired_rows(2).desired_width(f32::INFINITY)
-        .hint_text(RichText::new("z. B. Für die Exploration am 12.01.2027 erlaube ich mir, in Rechnung zu stellen:").color(Color32::from_gray(105)))
+        .hint_text(RichText::new("z. B. Für die Exploration am 12.01.2027 erlaube ich mir, in Rechnung zu stellen:").color(farben(ui).blass))
         .show(ui);
     let r = feld.response.response.labelled_by(l.id);
     if !r.changed() {
@@ -969,7 +1042,8 @@ fn betrag_feld(ui: &mut egui::Ui, titel: &str, wert: &mut String, einheit: &str,
     });
 }
 
-fn dialog_kopf(ui: &mut egui::Ui, zeichen: &str, farbe: Color32, titel: &str) {
+fn dialog_kopf(ui: &mut egui::Ui, zeichen: &str, farbe: impl Fn(&Farben) -> Color32, titel: &str) {
+    let farbe = farbe(farben(ui));
     ui.horizontal(|ui| {
         ui.label(symbol_text(zeichen, 34.0, farbe));
         ui.label(fett(titel, 23.0));
@@ -1202,9 +1276,9 @@ impl App {
             }
             let (rect, r) = ui.allocate_exact_size(vec2(26.0, 84.0), Sense::click());
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Weitere Möglichkeiten zum Update"));
-            let rahmen = if r.has_focus() { Stroke::new(2.0, BLAU) } else { Stroke::NONE };
-            ui.painter().rect(rect, 6.0, if r.hovered() { Color32::from_gray(232) } else if neue { HELLBLAU } else { Color32::TRANSPARENT }, rahmen, egui::StrokeKind::Inside);
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, symbol::PFEIL, FontId::new(16.0, FontFamily::Name("symbole".into())), BLAU);
+            let rahmen = if r.has_focus() { Stroke::new(2.0, farben(ui).blau) } else { Stroke::NONE };
+            ui.painter().rect(rect, 6.0, if r.hovered() { farben(ui).schwebt } else if neue { farben(ui).hellblau } else { Color32::TRANSPARENT }, rahmen, egui::StrokeKind::Inside);
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, symbol::PFEIL, FontId::new(16.0, FontFamily::Name("symbole".into())), farben(ui).blau);
             egui::Popup::menu(&r).show(|ui| {
                 if neue && ui.button("Erneut nach Updates suchen").clicked() {
                     self.update_suchen(&ctx, true);
@@ -1302,7 +1376,7 @@ impl App {
                 }
             }
             if streng && !e.gericht.vollstaendig() {
-                let r = ui.label(RichText::new("Bitte einen Empfänger mit vollständiger Anschrift auswählen").color(ROT));
+                let r = ui.label(RichText::new("Bitte einen Empfänger mit vollständiger Anschrift auswählen").color(farben(ui).rot));
                 zum_fehler(ui, &r);
             }
             ui.add_space(6.0);
@@ -1443,7 +1517,7 @@ impl App {
         let e = &mut self.e;
         karte(ui, "6. Ist das der letzte Termin in dieser Sache?", |ui| {
             if streng && e.schluss.is_none() {
-                let r = ui.label(RichText::new("Bitte auswählen").color(ROT));
+                let r = ui.label(RichText::new("Bitte auswählen").color(farben(ui).rot));
                 zum_fehler(ui, &r);
             }
             ui.radio_value(&mut e.schluss, Some(false), "Nein, es kommen noch weitere. Die Zeit wird auf die Minute genau abgerechnet.");
@@ -1537,6 +1611,7 @@ impl App {
         steuer_karte(ui, &mut self.s, self.streng);
         abrechnung_karte(ui, &mut self.s, self.streng);
         self.ordner_waehlen |= ordner_karte(ui, &self.s);
+        darstellung_karte(ui, &mut self.s);
         ui.add_space(6.0);
         if knopf(ui, "Einrichtung erneut starten").on_hover_text("Alle Angaben Schritt für Schritt durchgehen. Sie bleiben ausgefüllt.").clicked() {
             self.schritt = 0;
@@ -1548,7 +1623,7 @@ impl App {
         ui.add_space(10.0);
         if self.schritt > 0 {
             hinweis(ui, format!("Schritt {} von {}", self.schritt, SCHRITTE - 1));
-            ui.add(egui::ProgressBar::new(self.schritt as f32 / (SCHRITTE - 1) as f32).desired_height(8.0).fill(BLAU));
+            ui.add(egui::ProgressBar::new(self.schritt as f32 / (SCHRITTE - 1) as f32).desired_height(8.0).fill(farben(ui).blau));
             ui.add_space(12.0);
         }
         match self.schritt {
@@ -1624,7 +1699,7 @@ impl App {
         karte(ui, if fehlt.is_empty() { "Alles bereit" } else { "Fast fertig" }, |ui| {
             if fehlt.is_empty() {
                 ui.horizontal(|ui| {
-                    ui.label(symbol_text(symbol::FERTIG, 30.0, GRUEN));
+                    ui.label(symbol_text(symbol::FERTIG, 30.0, farben(ui).gruen));
                     ui.label("Die Angaben sind vollständig. Jetzt können Rechnungen geschrieben werden.");
                 });
             } else {
@@ -1651,7 +1726,7 @@ impl App {
                 _ if letzter => "Zur Rechnung",
                 _ => "Weiter",
             };
-            if ui.add(egui::Button::new(fett(text, 24.0).color(Color32::WHITE)).fill(BLAU).min_size(vec2(280.0, 60.0))).clicked() {
+            if ui.add(egui::Button::new(fett(text, 24.0).color(Color32::WHITE)).fill(KNOPFBLAU).min_size(vec2(280.0, 60.0))).clicked() {
                 if letzter {
                     self.einrichtung_beenden();
                 } else {
@@ -1669,7 +1744,7 @@ impl App {
             }
         });
         if !self.status.is_empty() {
-            ui.label(RichText::new(&self.status).color(GRUEN));
+            ui.label(RichText::new(&self.status).color(farben(ui).gruen));
         }
     }
 
@@ -1686,7 +1761,7 @@ impl App {
             let titel = if self.vorhanden.is_some() { "Änderungen speichern" } else { "Rechnung erstellen" };
             // Rechts die Schaltfläche, links der Betrag: Zuerst rechts belegen, damit nichts überlappt.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(egui::Button::new(fett(titel, 21.0).color(Color32::WHITE)).fill(BLAU).min_size(vec2(240.0, 56.0))).clicked() {
+                if ui.add(egui::Button::new(fett(titel, 21.0).color(Color32::WHITE)).fill(KNOPFBLAU).min_size(vec2(240.0, 56.0))).clicked() {
                     self.erstellen(ui.ctx());
                 }
                 if self.e != self.stand && ui.add(egui::Button::new("Verwerfen …").min_size(vec2(0.0, 56.0))).clicked() {
@@ -1710,7 +1785,7 @@ impl App {
             });
         });
         if !self.status.is_empty() {
-            ui.label(RichText::new(&self.status).color(GRUEN));
+            ui.label(RichText::new(&self.status).color(farben(ui).gruen));
         }
     }
 
@@ -1724,7 +1799,7 @@ impl App {
             if knopf(ui, "Weiter zur Rechnung").clicked() {
                 self.gehe_zu(Seite::Rechnung);
             }
-            ui.label(RichText::new(&self.status).color(GRUEN));
+            ui.label(RichText::new(&self.status).color(farben(ui).gruen));
         });
     }
 
@@ -1749,7 +1824,7 @@ impl App {
     fn dialog_hinweis(&mut self, ui: &mut egui::Ui, titel: &str, texte: &[String], neu: bool) -> bool {
         let mut offen = true;
         let gut = titel == "Alles aktuell";
-        dialog_kopf(ui, if gut { symbol::FERTIG } else { symbol::ACHTUNG }, if gut { GRUEN } else { ROT }, titel);
+        dialog_kopf(ui, if gut { symbol::FERTIG } else { symbol::ACHTUNG }, |f| if gut { f.gruen } else { f.rot }, titel);
         for t in texte.iter() {
             ui.label(if texte.len() > 1 { format!("•  {t}") } else { t.clone() });
         }
@@ -1768,11 +1843,11 @@ impl App {
 
     fn dialog_fertig(&mut self, ui: &mut egui::Ui, nummer: &str, dateien: &[PathBuf], neu: bool) -> bool {
         let mut offen = true;
-        dialog_kopf(ui, symbol::FERTIG, GRUEN, &format!("Rechnung {nummer} ist fertig"));
+        dialog_kopf(ui, symbol::FERTIG, |f| f.gruen, &format!("Rechnung {nummer} ist fertig"));
         let mut oeffnen = None;
         for p in dateien.iter() {
             let xml = p.extension().is_some_and(|x| x == "xml");
-            if ui.link(RichText::new(p.file_name().unwrap_or_default().to_string_lossy()).size(18.0).color(BLAU).underline()).clicked() {
+            if ui.link(RichText::new(p.file_name().unwrap_or_default().to_string_lossy()).size(18.0).color(farben(ui).blau).underline()).clicked() {
                 oeffnen = Some(p.clone());
             }
             ui.label(if xml {
@@ -1803,7 +1878,7 @@ impl App {
 
     fn dialog_ersetzen(&mut self, ui: &mut egui::Ui, neu: bool) -> bool {
         let mut offen = true;
-        dialog_kopf(ui, symbol::ACHTUNG, ROT, &format!("Rechnung {} ersetzen?", self.e.nummer.trim()));
+        dialog_kopf(ui, symbol::ACHTUNG, |f| f.rot, &format!("Rechnung {} ersetzen?", self.e.nummer.trim()));
         ui.label("Die bisherige Fassung wird überschrieben. Das ist nur in Ordnung, solange die Rechnung noch nicht verschickt ist.");
         ui.add_space(14.0);
         ui.horizontal(|ui| {
@@ -1820,7 +1895,7 @@ impl App {
 
     fn dialog_verwerfen(&mut self, ui: &mut egui::Ui, ziel: &Danach, neu: bool) -> bool {
         let mut offen = true;
-        dialog_kopf(ui, symbol::ACHTUNG, ROT, "Die Rechnung ist noch nicht gespeichert");
+        dialog_kopf(ui, symbol::ACHTUNG, |f| f.rot, "Die Rechnung ist noch nicht gespeichert");
         ui.label("Sollen die Eingaben verworfen werden?");
         ui.add_space(14.0);
         ui.horizontal(|ui| {
@@ -1839,7 +1914,7 @@ impl App {
     fn dialog_loeschen(&mut self, ui: &mut egui::Ui, i: usize, neu: bool) -> bool {
         let mut offen = true;
         let name = self.s.gerichte.get(i).map(|g| g.name.clone()).unwrap_or_default();
-        dialog_kopf(ui, symbol::ACHTUNG, ROT, "Empfänger löschen?");
+        dialog_kopf(ui, symbol::ACHTUNG, |f| f.rot, "Empfänger löschen?");
         ui.label(format!("„{name}“ wird aus der Liste entfernt. Schon erstellte Rechnungen bleiben erhalten."));
         ui.add_space(14.0);
         ui.horizontal(|ui| {
@@ -1857,7 +1932,7 @@ impl App {
 
     fn dialog_empfaenger(&mut self, ui: &mut egui::Ui, platz: Option<usize>, g: &mut Gericht, fehler: &mut Vec<String>, neu: bool) -> bool {
         let mut offen = true;
-        dialog_kopf(ui, symbol::ADRESSEN, BLAU, if platz.is_some() { "Empfänger ändern" } else { "Neuer Empfänger" });
+        dialog_kopf(ui, symbol::ADRESSEN, |f| f.blau, if platz.is_some() { "Empfänger ändern" } else { "Neuer Empfänger" });
         egui::Grid::new("empfaenger_felder").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
             let l = ui.label("Name");
             let pflicht = |wert: &str| fehlt(!fehler.is_empty(), wert, None);
@@ -1868,7 +1943,7 @@ impl App {
                     r.request_focus();
                 }
                 if let Some(f) = f {
-                    ui.label(RichText::new(f).color(ROT));
+                    ui.label(RichText::new(f).color(farben(ui).rot));
                 }
             });
             ui.end_row();
@@ -1902,7 +1977,7 @@ impl App {
 
     fn dialog_hilfe(ui: &mut egui::Ui, neu: bool) -> bool {
         let mut offen = true;
-        dialog_kopf(ui, symbol::HILFE, BLAU, "So geht’s");
+        dialog_kopf(ui, symbol::HILFE, |f| f.blau, "So geht’s");
         for t in [
             "1.  Unter „Meine Daten“ einmal die eigenen Angaben eintragen.",
             "2.  Auf „Rechnung schreiben“ den Empfänger auswählen oder neu anlegen.",
@@ -1942,7 +2017,7 @@ impl App {
                 ("Bibliotheken", "Lizenztexte herunterladen", format!("{}/releases/latest/download/LIZENZEN-DRITTER.txt", update::REPO)),
             ] {
                 ui.label(was);
-                if ui.link(RichText::new(text).color(BLAU).underline()).clicked() {
+                if ui.link(RichText::new(text).color(farben(ui).blau).underline()).clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(ziel));
                 }
                 ui.end_row();
@@ -1977,12 +2052,12 @@ impl App {
 
     fn dialog_update(&mut self, ui: &mut egui::Ui, version: &str, neu: bool) -> bool {
         let mut offen = true;
-        dialog_kopf(ui, symbol::LADEN, BLAU, &format!("Version {version} ist da"));
+        dialog_kopf(ui, symbol::LADEN, |f| f.blau, &format!("Version {version} ist da"));
         ui.label(format!("Installiert ist Version {}. Das Programm lädt die neue Version und startet dann von selbst neu.", update::VERSION));
         ui.label("Alle Rechnungen und Angaben bleiben erhalten, auch eine angefangene Rechnung.");
         if !self.s.update_neues.is_empty() {
             ui.add_space(10.0);
-            egui::Frame::new().fill(HINTERGRUND).corner_radius(6).inner_margin(12).show(ui, |ui| {
+            egui::Frame::new().fill(farben(ui).hintergrund).corner_radius(6).inner_margin(12).show(ui, |ui| {
                 // Bei großer Schrift oder kleinem Fenster müssen die Knöpfe darunter sichtbar bleiben.
                 let hoehe = (ui.ctx().content_rect().height() - 340.0).clamp(80.0, 240.0);
                 egui::ScrollArea::vertical().max_height(hoehe).auto_shrink([false, true]).show(ui, |ui| markdown(ui, &self.s.update_neues));
@@ -2003,7 +2078,7 @@ impl App {
 
     fn dialog_versionen(&mut self, ui: &mut egui::Ui, alle: &[(String, String)], neu: bool) -> bool {
         let mut offen = true;
-        dialog_kopf(ui, symbol::LADEN, BLAU, "Andere Version installieren");
+        dialog_kopf(ui, symbol::LADEN, |f| f.blau, "Andere Version installieren");
         ui.label("Falls eine neue Version Probleme macht, lässt sich hier eine frühere installieren. Alle Rechnungen und Angaben bleiben erhalten.");
         ui.add_space(8.0);
         egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
@@ -2027,7 +2102,7 @@ impl App {
     }
 
     fn dialog_installiert(ui: &mut egui::Ui) -> bool {
-        dialog_kopf(ui, symbol::LADEN, BLAU, "Die Version wird installiert");
+        dialog_kopf(ui, symbol::LADEN, |f| f.blau, "Die Version wird installiert");
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label("Bitte einen Moment warten, das Programm startet gleich neu.");
@@ -2116,7 +2191,7 @@ impl App {
         let sicht = bild.inner_rect;
         if bild.state.clamped_offset().y + sicht.height() + 30.0 < bild.content_size.y {
             let platz = egui::Rect::from_center_size(sicht.center_bottom() - vec2(0.0, 26.0), vec2(300.0, 42.0));
-            let pfeil = egui::Button::new(fett("Weiter nach unten", 17.0).color(Color32::WHITE)).fill(Color32::from_gray(60)).corner_radius(21);
+            let pfeil = egui::Button::new(fett("Weiter nach unten", 17.0).color(farben(ui).flaeche)).fill(farben(ui).grau).corner_radius(21);
             if ui.put(platz, pfeil).clicked() {
                 self.blaettern = sicht.height() * 0.8;
                 ctx.request_repaint();
@@ -2152,17 +2227,17 @@ impl eframe::App for App {
 
         let leiste = |farbe| egui::Frame::new().fill(farbe).inner_margin(egui::Margin::symmetric(16, 8));
         if self.seite != Seite::Einrichtung {
-            egui::Panel::top("menueband").frame(leiste(Color32::WHITE)).show(ui, |ui| {
+            egui::Panel::top("menueband").frame(leiste(farben(ui).flaeche)).show(ui, |ui| {
                 egui::ScrollArea::horizontal().show(ui, |ui| self.menueband(ui));
             });
         }
         if matches!(self.seite, Seite::Rechnung | Seite::Daten) {
-            egui::Panel::bottom("fuss").frame(leiste(Color32::WHITE)).show(ui, |ui| match self.seite {
+            egui::Panel::bottom("fuss").frame(leiste(farben(ui).flaeche)).show(ui, |ui| match self.seite {
                 Seite::Rechnung => self.fuss_rechnung(ui),
                 _ => self.fuss_daten(ui),
             });
         }
-        egui::CentralPanel::default().frame(leiste(HINTERGRUND).inner_margin(16)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(leiste(farben(ui).hintergrund).inner_margin(16)).show(ui, |ui| {
             self.inhalt(ui);
         });
         self.dialog(&ctx);
@@ -2203,7 +2278,8 @@ fn symbolbild() -> egui::IconData {
 
 fn aussehen(ctx: &egui::Context) {
     ctx.set_fonts(schriften());
-    ctx.set_theme(egui::Theme::Light);
+    // Manche Linux-Oberflächen verraten ihr Farbschema nicht.
+    ctx.options_mut(|o| o.fallback_theme = egui::Theme::Light);
     ctx.all_styles_mut(|st| {
         for f in st.text_styles.values_mut() {
             f.size = 17.0;
@@ -2217,26 +2293,27 @@ fn aussehen(ctx: &egui::Context) {
         // Breite, immer sichtbare Bildlaufleiste statt der schwebenden.
         st.spacing.scroll = egui::style::ScrollStyle::solid();
         st.spacing.scroll.handle_min_length = 60.0;
-        // Dunkler Griff auf hellem Grund
+        // Griff in der Farbe der Schrift, damit er sich vom Grund abhebt
         st.spacing.scroll.foreground_color = true;
         let v = &mut st.visuals;
-        v.override_text_color = Some(Color32::from_gray(20));
-        v.hyperlink_color = BLAU;
-        v.selection.bg_fill = HELLBLAU;
-        v.selection.stroke = Stroke::new(2.0, BLAU);
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_gray(105));
+        let f = if v.dark_mode { &DUNKEL } else { &HELL };
+        v.override_text_color = Some(f.text);
+        v.hyperlink_color = f.blau;
+        v.selection.bg_fill = f.hellblau;
+        v.selection.stroke = Stroke::new(2.0, f.blau);
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, f.blass);
         // Häkchen, Auswahlpunkte und der Griff der Bildlaufleiste
-        v.widgets.inactive.bg_fill = Color32::WHITE;
-        v.widgets.inactive.fg_stroke = Stroke::new(3.0, Color32::from_gray(75));
-        v.widgets.hovered.fg_stroke = Stroke::new(3.0, BLAU);
-        v.widgets.active.fg_stroke = Stroke::new(3.0, BLAU);
+        v.widgets.inactive.bg_fill = f.flaeche;
+        v.widgets.inactive.fg_stroke = Stroke::new(3.0, f.grau);
+        v.widgets.hovered.fg_stroke = Stroke::new(3.0, f.blau);
+        v.widgets.active.fg_stroke = Stroke::new(3.0, f.blau);
         // Gilt auch für das Element mit Tastaturfokus
-        v.widgets.active.bg_stroke = Stroke::new(3.0, Color32::from_rgb(0, 60, 120));
-        v.widgets.active.bg_fill = Color32::WHITE;
-        v.widgets.active.weak_bg_fill = HELLBLAU;
-        v.widgets.inactive.weak_bg_fill = Color32::from_gray(251);
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, BLAU);
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(229, 241, 251);
+        v.widgets.active.bg_stroke = Stroke::new(3.0, f.fokus);
+        v.widgets.active.bg_fill = f.flaeche;
+        v.widgets.active.weak_bg_fill = f.hellblau;
+        v.widgets.inactive.weak_bg_fill = f.knopf;
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, f.blau);
+        v.widgets.hovered.weak_bg_fill = f.knopf_schwebt;
     });
 }
 
@@ -2253,6 +2330,7 @@ fn app_laden(ctx: &egui::Context) -> App {
     if s.zoom > 0.0 {
         ctx.set_zoom_factor(s.zoom);
     }
+    ctx.set_theme(farbschema(s.dunkel));
     let e = leere_eingabe(&s);
     let mut app = App {
         stand: e.clone(),
@@ -2370,6 +2448,24 @@ mod tests {
             let tage: Vec<_> = kalendertage(tag(monat)).collect();
             assert_eq!((tage[0], tage[41], tage.len()), (tag(erster), tag(letzter), 42), "{monat}");
         }
+    }
+
+    #[test]
+    fn schrift_ist_lesbar() {
+        let hell = |c: Color32| {
+            let [r, g, b, _] = egui::Rgba::from(c).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        for (name, f) in [("hell", &HELL), ("dunkel", &DUNKEL)] {
+            for (i, schrift) in [f.text, f.grau, f.blau, f.rot, f.gruen, f.blass].into_iter().enumerate() {
+                for (j, grund) in [f.flaeche, f.hintergrund, f.knopf].into_iter().enumerate() {
+                    let (a, b) = (hell(schrift), hell(grund));
+                    assert!(a.max(b) / a.min(b) >= 4.5, "{name}: Schrift {i} auf Grund {j}");
+                }
+            }
+            assert!(hell(f.text).max(hell(f.hellblau)) / hell(f.text).min(hell(f.hellblau)) >= 4.5, "{name}: Auswahl");
+        }
+        assert!(hell(Color32::WHITE) / hell(KNOPFBLAU) >= 4.5);
     }
 
     /// Messung mit vielen Daten: `JUSTIZBELEG_DATEN=… cargo test --release messen -- --ignored --nocapture`
