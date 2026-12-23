@@ -70,9 +70,43 @@ jobs:
             cp target/release/justizbeleg.exe dist/JustizBeleg.exe
             "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" .github/installer.iss
           else
-            tar -czf dist/JustizBeleg-linux-x86_64.tar.gz -C target/release justizbeleg
+            sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends rpm
             python3 .github/lizenzen.py > dist/LIZENZEN-DRITTER.txt
+            sh .github/linux.sh
           fi
+      - name: Installieren, starten, entfernen (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $daten = "$env:APPDATA\JustizBeleg"
+          $null = New-Item "$daten\rechnungen\probe.json" -Force -Value '{}'
+          $setup = Start-Process 'dist\JustizBeleg-Setup.exe' '/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER' -Wait -PassThru
+          if ($setup.ExitCode) { throw "Setup: $($setup.ExitCode)" }
+          $ordner = "$env:LOCALAPPDATA\Programs\JustizBeleg"
+          $links = 'Desktop', 'Programs' | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) 'JustizBeleg.lnk' }
+          foreach ($link in $links) { if (!(Test-Path $link)) { throw "Verknüpfung fehlt: $link" } }
+          $app = Start-Process "$ordner\JustizBeleg.exe" -PassThru
+          $null = $app.Handle # sonst bleibt ExitCode leer
+          for ($i = 0; $i -lt 60 -and !$app.HasExited -and $app.MainWindowTitle -ne 'JustizBeleg'; $i++) { Start-Sleep 1; $app.Refresh() }
+          if ($app.HasExited -or $app.MainWindowTitle -ne 'JustizBeleg') { throw "Kein Fenster: '$($app.MainWindowTitle)', Exit: $($app.ExitCode)" }
+          Start-Sleep 5
+          $null = $app.CloseMainWindow()
+          if (!$app.WaitForExit(30000)) { $app.Kill(); throw 'Fenster schließt nicht' }
+          if ($app.ExitCode) { throw "Exit: $($app.ExitCode)" }
+          Start-Process "$ordner\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
+          foreach ($rest in @("$ordner\JustizBeleg.exe") + $links) { if (Test-Path $rest) { throw "Nicht entfernt: $rest" } }
+          if (!(Test-Path "$daten\rechnungen\probe.json")) { throw 'Die eigenen Daten sind weg' }
+          # Alles Eigene gehört in einen einzigen Ordner.
+          $fremd = Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -File -Filter '*justizbeleg*' -ErrorAction Ignore
+          if ($fremd) { throw "Außerhalb von ${daten}: $fremd" }
+      # Laufen die Pakete auf den ältesten unterstützten Systemen und auf Fedora?
+      - name: Installieren, starten, entfernen (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: |
+          printf '%s\n' ubuntu:22.04 debian:12 fedora:latest |
+            xargs -P3 -I{} docker run --rm -e PS4='{} + ' -v "$PWD/dist:/p:ro" -v "$PWD/.github:/g:ro" {} sh /g/linux-probe.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.datei }}
