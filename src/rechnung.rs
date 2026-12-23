@@ -32,6 +32,8 @@ pub struct Stammdaten {
     pub gerichte: Vec<Gericht>,
     /// Schriftgröße als Faktor, 0 = noch nie geändert.
     pub zoom: f32,
+    /// Dunkles oder helles Farbschema, `None` = wie im System eingestellt.
+    pub dunkel: Option<bool>,
     /// Zeitpunkt der letzten Update-Suche (Unix-Sekunden) und die dabei gefundene neue Version.
     pub update_geprueft: i64,
     pub update_version: String,
