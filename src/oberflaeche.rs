@@ -229,7 +229,7 @@ fn liste_starten(ordner: &Path) -> Vec<Eintrag> {
 fn laden(p: &Path) -> (Stammdaten, Option<String>) {
     let neu = || Stammdaten {
         zahlungsziel: "30".into(),
-        ordner: dirs::document_dir().unwrap_or_default().join("Rechnungen").display().to_string(),
+        ordner: dirs::document_dir().or_else(dirs::home_dir).unwrap_or_default().join("Rechnungen").display().to_string(),
         ..Default::default()
     };
     let Ok(text) = std::fs::read(p) else { return (neu(), None) };
@@ -2292,7 +2292,7 @@ pub fn starten() -> eframe::Result {
     #[cfg_attr(not(windows), expect(unused_mut))]
     let mut optionen = eframe::NativeOptions {
         centered: true,
-        viewport: egui::ViewportBuilder::default().with_inner_size([1600.0, 900.0]).with_min_inner_size([760.0, 520.0]).with_icon(symbolbild()),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1600.0, 900.0]).with_min_inner_size([760.0, 520.0]).with_icon(symbolbild()).with_app_id("justizbeleg"),
         ..Default::default()
     };
     // Manche Vulkan-Treiber von Intel stürzen schon beim Start ab. DirectX 12 gehört zu Windows.

@@ -3,14 +3,47 @@
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 /// `https://github.com/<Besitzer>/<Repo>`
 pub const REPO: &str = env!("CARGO_PKG_REPOSITORY");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const DATEI: &str = if cfg!(windows) { "JustizBeleg.exe" } else { "JustizBeleg-linux-x86_64.tar.gz" };
+/// Dorthin legen die Pakete für Linux das Programm.
+const PAKET: &str = "/usr/bin/justizbeleg";
 /// Höchstens alle sechs Stunden von selbst nachsehen.
 const ABSTAND: i64 = 6 * 60 * 60;
+
+/// Wie das Programm auf den Computer kam.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Art {
+    /// Eigene Datei, die das Programm selbst austauscht
+    Einzeln,
+    Deb,
+    Rpm,
+}
+
+impl Art {
+    fn von(exe: &Path) -> Art {
+        if cfg!(windows) || exe != Path::new(PAKET) {
+            return Art::Einzeln;
+        }
+        // Auch in Debian kann es `rpm` geben, dort kennt es aber kein Paket.
+        match Command::new("rpm").arg("-qf").arg(exe).output() {
+            Ok(o) if o.status.success() => Art::Rpm,
+            _ => Art::Deb,
+        }
+    }
+
+    fn datei(self) -> &'static str {
+        match self {
+            Art::Einzeln if cfg!(windows) => "JustizBeleg.exe",
+            Art::Einzeln => "JustizBeleg-linux-x86_64.tar.gz",
+            Art::Deb => "JustizBeleg-linux-amd64.deb",
+            Art::Rpm => "JustizBeleg-linux-x86_64.rpm",
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct Release {
@@ -27,8 +60,8 @@ impl Release {
         self.tag_name.trim_start_matches('v').into()
     }
 
-    fn datei(&self) -> Option<&Datei> {
-        self.assets.iter().find(|a| a.name == DATEI)
+    fn datei(&self, art: Art) -> Option<&Datei> {
+        self.assets.iter().find(|a| a.name == art.datei())
     }
 }
 
@@ -116,8 +149,9 @@ pub fn neues_kuerzen(text: &mut String, installiert: &str) {
 /// Alle Versionen für dieses System mit Datum, die neueste zuerst.
 pub fn versionen() -> Result<Vec<(String, String)>, String> {
     let alle: Vec<Release> = github("releases?per_page=100")?;
+    let art = std::env::current_exe().map_or(Art::Einzeln, |e| Art::von(&e));
     let tag = |r: &Release| chrono::DateTime::parse_from_rfc3339(&r.published_at).map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_default();
-    Ok(alle.iter().filter(|r| r.datei().is_some()).map(|r| (r.version(), tag(r))).collect())
+    Ok(alle.iter().filter(|r| r.datei(art).is_some()).map(|r| (r.version(), tag(r))).collect())
 }
 
 fn mit_endung(p: &Path, endung: &str) -> PathBuf {
@@ -133,15 +167,46 @@ fn pruefsumme_ok(daten: &[u8], digest: Option<&str>) -> bool {
 
 /// Lädt die Version, prüft sie und tauscht die Programmdatei aus. Liefert die Datei zum Neustarten.
 pub fn installieren(version: &str) -> Result<PathBuf, String> {
+    // Vor dem Austausch fragen: Linux nennt ein ersetztes Programm danach „… (deleted)“.
+    let exe = std::env::current_exe().map_err(|f| f.to_string())?;
+    let art = Art::von(&exe);
     let r: Release = github(&format!("releases/tags/v{version}"))?;
-    let datei = r.datei().ok_or(format!("Version {version} enthält keine Datei für dieses System."))?;
+    let datei = r.datei(art).ok_or(format!("Version {version} enthält keine Datei für dieses System."))?;
     let daten = holen(&datei.browser_download_url, 15)?;
     if !pruefsumme_ok(&daten, datei.digest.as_deref()) {
         return Err("Die geladene Datei ist beschädigt. Es wurde nichts verändert.".into());
     }
-    let exe = std::env::current_exe().map_err(|f| f.to_string())?;
-    ersetzen(&exe, &daten).map_err(|f| format!("Die Programmdatei {} lässt sich nicht austauschen: {f}", exe.display()))?;
+    let ergebnis = if art == Art::Einzeln { ersetzen(&exe, &daten) } else { paket_installieren(art, &daten) };
+    ergebnis.map_err(|f| format!("Die Programmdatei {} lässt sich nicht austauschen: {f}", exe.display()))?;
     Ok(exe)
+}
+
+/// Ein Paket gehört dem System: Dessen Paketverwaltung installiert es, nachdem das Passwort eingegeben ist.
+#[cfg(unix)]
+fn paket_installieren(art: Art, daten: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let befehl: &[&str] = match art {
+        // Die Pakete sind nicht signiert, neuere Fedora-Versionen lehnen sie sonst ab. Die Prüfsumme ist schon verglichen.
+        Art::Rpm => &["rpm", "-U", "--oldpackage", "--replacepkgs", "--nosignature"],
+        _ => &["apt-get", "install", "-y", "--allow-downgrades"],
+    };
+    // Nur für diesen Benutzer und noch nicht vorhanden, sonst könnte jemand ein anderes Paket unterschieben.
+    let ordner = std::env::temp_dir().join(format!("justizbeleg-paket-{}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&ordner)?;
+    let datei = ordner.join(art.datei());
+    let aus = std::fs::write(&datei, daten).and_then(|()| Command::new("pkexec").args(befehl).arg(&datei).output());
+    let _ = std::fs::remove_dir_all(&ordner);
+    let aus = aus?;
+    if aus.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&aus.stderr);
+    Err(std::io::Error::other(text.trim().lines().last().unwrap_or("pkexec").to_string()))
+}
+
+#[cfg(windows)]
+fn paket_installieren(_: Art, _: &[u8]) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 fn ersetzen(exe: &Path, daten: &[u8]) -> std::io::Result<()> {
@@ -170,7 +235,7 @@ fn auspacken(ziel: &Path, daten: &[u8]) -> std::io::Result<()> {
 fn auspacken(ziel: &Path, daten: &[u8]) -> std::io::Result<()> {
     let archiv = mit_endung(ziel, ".tar.gz");
     std::fs::write(&archiv, daten)?;
-    let aus = std::process::Command::new("tar").arg("-xzOf").arg(&archiv).arg("justizbeleg").output();
+    let aus = Command::new("tar").arg("-xzOf").arg(&archiv).arg("justizbeleg").output();
     let _ = std::fs::remove_file(&archiv);
     let aus = aus?;
     if !aus.status.success() || !aus.stdout.starts_with(b"\x7fELF") {
@@ -199,7 +264,7 @@ fn zuruecknehmen(exe: &Path) -> std::io::Result<()> {
 fn starten_mit(exe: &Path, versuche: u32, pause: Duration) -> Result<(), String> {
     let mut fehler = String::new();
     for _ in 0..versuche {
-        match std::process::Command::new(exe).spawn() {
+        match Command::new(exe).spawn() {
             Ok(mut kind) => {
                 // Bricht sie gleich wieder ab, soll das alte Fenster offen bleiben.
                 std::thread::sleep(pause * 3);
@@ -261,6 +326,16 @@ mod tests {
         assert!(text.contains("1.2.0"));
         neues_kuerzen(&mut text, "1.2.0");
         assert_eq!(text, neues(&alle, "1.2.0", "1.3.0"));
+    }
+
+    #[test]
+    fn jede_art_bekommt_ihre_datei() {
+        assert_eq!(Art::von(Path::new("/home/a/justizbeleg")), Art::Einzeln);
+        let r: Release = serde_json::from_str(r#"{"tag_name": "v1.4.1", "body": null, "assets": [
+            {"name": "JustizBeleg.exe", "browser_download_url": "x"}, {"name": "JustizBeleg-linux-x86_64.tar.gz", "browser_download_url": "x"}]}"#).unwrap();
+        assert!(r.datei(Art::Einzeln).is_some());
+        // Vor 1.5.0 gab es noch keine Pakete.
+        assert!(r.datei(Art::Deb).is_none() && r.datei(Art::Rpm).is_none());
     }
 
     #[test]
@@ -328,7 +403,7 @@ mod tests {
         std::fs::create_dir_all(&ordner).unwrap();
         let exe = ordner.join("justizbeleg");
         std::fs::write(&exe, b"\x7fELF neu").unwrap();
-        let archiv = std::process::Command::new("tar").arg("-czC").arg(&ordner).arg("justizbeleg").output().unwrap().stdout;
+        let archiv = Command::new("tar").arg("-czC").arg(&ordner).arg("justizbeleg").output().unwrap().stdout;
         std::fs::write(&exe, "alt").unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
         ersetzen(&exe, &archiv).unwrap();
