@@ -17,6 +17,8 @@ struct Release {
     tag_name: String,
     #[serde(default)]
     published_at: String,
+    /// Beschreibung als Markdown, fehlt bei leeren Releases.
+    body: Option<String>,
     assets: Vec<Datei>,
 }
 
@@ -74,10 +76,41 @@ fn github<T: serde::de::DeserializeOwned>(was: &str) -> Result<T, String> {
     serde_json::from_slice(&holen(&url, 1)?).map_err(|f| format!("Unerwartete Antwort von GitHub: {f}"))
 }
 
-/// Liefert die Versionsnummer, falls es eine neuere gibt.
-pub fn suchen() -> Result<Option<String>, String> {
+/// Liefert die Versionsnummer und was seit der installierten Version neu ist, falls es eine neuere gibt.
+pub fn suchen() -> Result<Option<(String, String)>, String> {
     let r: Release = github("releases/latest")?;
-    Ok(ist_neuer(&r.tag_name, VERSION).then(|| r.version()))
+    if !ist_neuer(&r.tag_name, VERSION) {
+        return Ok(None);
+    }
+    let version = r.version();
+    // Auch übersprungene Versionen beschreiben. Klappt das nicht, genügt die neueste.
+    let alle = github("releases?per_page=100").unwrap_or_else(|_| vec![r]);
+    Ok(Some((version.clone(), neues(&alle, VERSION, &version))))
+}
+
+/// Beschreibungen aller Versionen nach `von` bis `bis`, ohne die Hinweise zum Herunterladen.
+fn neues(alle: &[Release], von: &str, bis: &str) -> String {
+    let mut text = String::new();
+    for r in alle.iter().filter(|r| ist_neuer(&r.tag_name, von) && !ist_neuer(&r.tag_name, bis)) {
+        let zeilen = r.body.as_deref().unwrap_or_default().lines();
+        let zeilen: Vec<_> = zeilen.take_while(|z| z.trim_matches(['#', '*', ':', ' ']) != "Herunterladen").collect();
+        let inhalt = zeilen.join("\n");
+        if !inhalt.trim().is_empty() {
+            text += &format!("{}{}\n", ueberschrift(&r.version()), inhalt.trim());
+        }
+    }
+    text
+}
+
+fn ueberschrift(version: &str) -> String {
+    format!("# Neu in Version {version}\n")
+}
+
+/// Kürzt den gemerkten Text, falls inzwischen eine Version dazwischen installiert wurde. Die neueste steht oben.
+pub fn neues_kuerzen(text: &mut String, installiert: &str) {
+    if let Some(ab) = text.find(&ueberschrift(installiert)) {
+        text.truncate(ab);
+    }
 }
 
 /// Alle Versionen für dieses System mit Datum, die neueste zuerst.
@@ -208,6 +241,26 @@ mod tests {
             assert!(!ist_neuer(alt, "1.0.1"), "{alt}");
         }
         assert!(faellig(0, 1_800_000_000) && !faellig(1000, 1000 + ABSTAND - 1) && faellig(1000, 1000 + ABSTAND) && faellig(2000, 1000));
+    }
+
+    #[test]
+    fn neues_seit_der_installierten_version() {
+        let alle: Vec<Release> = serde_json::from_str(
+            r###"[
+                {"tag_name": "v1.4.0", "assets": [], "body": "zu neu"},
+                {"tag_name": "v1.3.0", "assets": [], "body": "**Neu**\r\n\r\n- **A:** b\r\n\r\n**Herunterladen**\r\n\r\n- Windows"},
+                {"tag_name": "v1.2.1", "assets": [], "body": null},
+                {"tag_name": "v1.2.0", "assets": [], "body": "- c\n\n## Herunterladen\nx"},
+                {"tag_name": "v1.1.0", "assets": [], "body": "installiert"}
+            ]"###,
+        )
+        .unwrap();
+        let mut text = neues(&alle, "1.1.0", "1.3.0");
+        assert_eq!(text, "# Neu in Version 1.3.0\n**Neu**\n\n- **A:** b\n# Neu in Version 1.2.0\n- c\n");
+        neues_kuerzen(&mut text, "1.1.0");
+        assert!(text.contains("1.2.0"));
+        neues_kuerzen(&mut text, "1.2.0");
+        assert_eq!(text, neues(&alle, "1.2.0", "1.3.0"));
     }
 
     #[test]
