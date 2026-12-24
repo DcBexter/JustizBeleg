@@ -2,7 +2,7 @@
 
 <p align="center">
 <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/DcBexter/JustizBeleg?label=Version" alt="Version"></a>
-<a href="../../actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/DcBexter/JustizBeleg/release.yml?branch=main&amp;label=Build" alt="Build"></a>
+<a href="../../actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/DcBexter/JustizBeleg/ci.yml?branch=main&amp;label=Build" alt="Build"></a>
 <a href="https://sonarcloud.io/summary/overall?id=DcBexter_JustizBeleg"><img src="https://sonarcloud.io/api/project_badges/measure?project=DcBexter_JustizBeleg&amp;metric=security_rating" alt="Sicherheit"></a>
 <a href="../../releases"><img src="https://img.shields.io/github/downloads/DcBexter/JustizBeleg/total?label=Downloads" alt="Downloads"></a>
 <a href="https://ko-fi.com/DcBexter"><img src="https://img.shields.io/badge/Ko--fi-unterst%C3%BCtzen-FF5E5B?logo=kofi&amp;logoColor=white" alt="Ko-fi"></a>
