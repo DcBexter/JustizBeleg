@@ -81,6 +81,8 @@ enum Dialog {
 }
 
 struct App {
+    /// Ziel von `--screenshot` und die bisher gezeichneten Bilder.
+    bild: Option<(PathBuf, u32)>,
     s: Stammdaten,
     e: Eingabe,
     /// Stand beim Laden oder letzten Speichern, um ungespeicherte Änderungen zu erkennen.
@@ -2145,9 +2147,28 @@ impl App {
     }
 }
 
+impl App {
+    /// Für `--screenshot`: speichert ein Bild des Fensters und beendet das Programm. Die ersten Bilder sind noch nicht fertig aufgebaut.
+    fn bild_speichern(&mut self, ctx: &egui::Context) {
+        let Some((datei, bilder)) = &mut self.bild else { return };
+        *bilder += 1;
+        if *bilder == 30 {
+            let datei = datei.clone();
+            ctx.request_screenshot(move |bild: std::sync::Arc<egui::ColorImage>| {
+                let [breite, hoehe] = bild.resolution().map(|n| n as u32);
+                let art = image::ExtendedColorType::Rgba8;
+                let ergebnis = image::save_buffer(&datei, bild.as_raw(), breite, hoehe, art);
+                std::process::exit(ergebnis.is_err() as i32);
+            });
+        }
+        ctx.request_repaint();
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, fenster: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.bild_speichern(&ctx);
         self.s.zoom = ctx.zoom_factor();
         // Die Schriftgröße im Programm soll die Balken nicht mitvergrößern.
         let balken = balkenbreite() / self.s.zoom;
@@ -2186,6 +2207,9 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        if self.bild.is_some() {
+            return;
+        }
         // Sonst hat die neue Version den gespeicherten Stand schon übernommen.
         if !self.update.replaced() {
             self.daten_sichern();
@@ -2218,7 +2242,7 @@ fn aussehen(ctx: &egui::Context) {
     });
 }
 
-fn app_laden(ctx: &egui::Context) -> App {
+fn app_laden(ctx: &egui::Context, bild: Option<PathBuf>) -> App {
     let symbol = symbolbild();
     let logo = egui::ColorImage::from_rgba_unmultiplied([symbol.width as usize, symbol.height as usize], &symbol.rgba);
     let (mut s, warnung) = laden(&datei());
@@ -2230,6 +2254,7 @@ fn app_laden(ctx: &egui::Context) -> App {
     ctx.set_theme(farbschema(s.dunkel));
     let e = leere_eingabe(&s);
     let mut app = App {
+        bild: bild.map(|datei| (datei, 0)),
         stand: e.clone(),
         e,
         seite: if s.eingerichtet || !s.name.is_empty() { Seite::Rechnung } else { Seite::Einrichtung },
@@ -2256,14 +2281,16 @@ fn app_laden(ctx: &egui::Context) -> App {
         let _ = std::fs::remove_file(entwurf_datei());
     }
     // Erst hier steht fest, dass die Grafik läuft. Bis dahin wird die vorige Version noch gebraucht.
-    app.update.start(ctx, &app.s.update);
+    if app.bild.is_none() {
+        app.update.start(ctx, &app.s.update);
+    }
     if let Some(w) = warnung {
         app.fehler("Gespeicherte Angaben nicht lesbar", w);
     }
     app
 }
 
-pub fn starten() -> eframe::Result {
+pub fn starten(bild: Option<PathBuf>) -> eframe::Result {
     #[cfg_attr(not(windows), expect(unused_mut))]
     let mut optionen = eframe::NativeOptions {
         centered: true,
@@ -2286,7 +2313,7 @@ pub fn starten() -> eframe::Result {
         optionen,
         Box::new(|cc| {
             aussehen(&cc.egui_ctx);
-            Ok(Box::new(app_laden(&cc.egui_ctx)))
+            Ok(Box::new(app_laden(&cc.egui_ctx, bild)))
         }),
     )
 }
@@ -2384,7 +2411,7 @@ mod tests {
         let t = std::time::Instant::now();
         let ctx = egui::Context::default();
         aussehen(&ctx);
-        let mut app = app_laden(&ctx);
+        let mut app = app_laden(&ctx, None);
         println!("Laden: {:?}, {} Rechnungen, {} Empfänger", t.elapsed(), app.liste.len(), app.s.gerichte.len());
         let az = app.liste.iter().find_map(|x| x.eingabe.as_ref()).map(|e| e.aktenzeichen.clone()).unwrap_or_default();
         app.e.aktenzeichen = az;

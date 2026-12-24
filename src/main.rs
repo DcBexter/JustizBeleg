@@ -100,7 +100,11 @@ fn main() {
         }
         return;
     }
-    if let Err(f) = oberflaeche::starten() {
+    let bild = match &args[..] {
+        [_, schalter, datei] if schalter == "--screenshot" => Some(PathBuf::from(datei)),
+        _ => None,
+    };
+    if let Err(f) = oberflaeche::starten(bild) {
         // Unter Windows gibt es keine Konsole, der Fehler bliebe sonst unsichtbar.
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)

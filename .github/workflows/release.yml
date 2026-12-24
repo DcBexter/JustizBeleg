@@ -1,133 +1,44 @@
-name: Build
+# Tag v*: testen, Pakete bauen, Installation ausprobieren, GitHub-Release veröffentlichen.
+# Von Hand gestartet: dasselbe ohne Release, die Pakete hängen als Artefakte am Lauf.
+# Die Schritte stehen in DcBexter/rust-bausteine, hier nur, was JustizBeleg eigen ist.
+name: Release
+
 on:
   push:
-    # Auf main entsteht der Cache, den auch Pull Requests und Releases lesen dürfen.
-    branches: [main]
-    tags: ["v*"]
-  pull_request:
+    tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# Ein neuer Stand im Pull Request macht den alten Lauf überflüssig. Main und Versionen laufen immer durch.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  # renovate: datasource=github-releases depName=ZUGFeRD/mustangproject extractVersion=^core-(?<version>.+)$
-  MUSTANG_VERSION: 2.27.0
+  group: release-${{ github.ref }}
 
 jobs:
-  testen:
-    strategy:
-      matrix:
-        os: [windows-latest, ubuntu-22.04]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Kurznamen wie AWS-LC~2.0 wechseln beim Auspacken. aws-lc-sys merkt sie sich und würde sonst jedes Mal neu übersetzt.
-      - if: runner.os == 'Windows'
-        run: 'fsutil 8dot3name set C: 1'
-      - run: rustup toolchain install stable --profile minimal
-      - run: rustup default stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked
+  version:
+    uses: DcBexter/rust-bausteine/.github/workflows/rust-vorbereiten.yml@f414fa3d8417bca2bd3733e59b16389fb2487cd5 # v0.3.1
 
-  bauen:
-    strategy:
-      matrix:
-        include:
-          - os: windows-latest
-            datei: JustizBeleg.exe
-          # Älteres Ubuntu, damit das Programm auch auf älteren Distributionen läuft
-          - os: ubuntu-22.04
-            datei: JustizBeleg-linux-x86_64.tar.gz
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Kurznamen wie AWS-LC~2.0 wechseln beim Auspacken. aws-lc-sys merkt sie sich und würde sonst jedes Mal neu übersetzt.
-      - if: runner.os == 'Windows'
-        run: 'fsutil 8dot3name set C: 1'
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo build --release --locked
-      - name: Beispielrechnungen mit dem fertigen Programm erzeugen
-        run: |
-          ./target/release/justizbeleg --selftest beispiele
-          test "$(ls beispiele | wc -l)" = 5
-      - name: Verpacken
-        run: |
-          mkdir dist
-          if [ "$RUNNER_OS" = Windows ]; then
-            cp target/release/justizbeleg.exe dist/JustizBeleg.exe
-            "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" packaging/windows.iss
-          else
-            sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends rpm
-            python3 .github/lizenzen.py > dist/LIZENZEN-DRITTER.txt
-            sh .github/linux.sh
-          fi
-      - name: Installieren, starten, entfernen (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        timeout-minutes: 5
-        run: |
-          $daten = "$env:APPDATA\JustizBeleg"
-          $null = New-Item "$daten\rechnungen\probe.json" -Force -Value '{}'
-          $setup = Start-Process 'dist\JustizBeleg-Setup.exe' '/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER' -Wait -PassThru
-          if ($setup.ExitCode) { throw "Setup: $($setup.ExitCode)" }
-          $ordner = "$env:LOCALAPPDATA\Programs\JustizBeleg"
-          $links = 'Desktop', 'Programs' | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) 'JustizBeleg.lnk' }
-          foreach ($link in $links) { if (!(Test-Path $link)) { throw "Verknüpfung fehlt: $link" } }
-          $app = Start-Process "$ordner\JustizBeleg.exe" -PassThru
-          $null = $app.Handle # sonst bleibt ExitCode leer
-          for ($i = 0; $i -lt 60 -and !$app.HasExited -and $app.MainWindowTitle -ne 'JustizBeleg'; $i++) { Start-Sleep 1; $app.Refresh() }
-          if ($app.HasExited -or $app.MainWindowTitle -ne 'JustizBeleg') { throw "Kein Fenster: '$($app.MainWindowTitle)', Exit: $($app.ExitCode)" }
-          Start-Sleep 5
-          $null = $app.CloseMainWindow()
-          if (!$app.WaitForExit(30000)) { $app.Kill(); throw 'Fenster schließt nicht' }
-          if ($app.ExitCode) { throw "Exit: $($app.ExitCode)" }
-          Start-Process "$ordner\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
-          foreach ($rest in @("$ordner\JustizBeleg.exe") + $links) { if (Test-Path $rest) { throw "Nicht entfernt: $rest" } }
-          if (!(Test-Path "$daten\rechnungen\probe.json")) { throw 'Die eigenen Daten sind weg' }
-          # Alles Eigene gehört in einen einzigen Ordner.
-          $fremd = Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -File -Filter '*justizbeleg*' -ErrorAction Ignore
-          if ($fremd) { throw "Außerhalb von ${daten}: $fremd" }
-      # Laufen die Pakete auf den ältesten unterstützten Systemen und auf Fedora?
-      - name: Installieren, starten, entfernen (Linux)
-        if: runner.os == 'Linux'
-        timeout-minutes: 15
-        run: |
-          printf '%s\n' ubuntu:22.04 debian:12 fedora:latest |
-            xargs -P3 -I{} docker run --rm -e PS4='{} + ' -v "$PWD/dist:/p:ro" -v "$PWD/.github:/g:ro" {} sh /g/linux-probe.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.datei }}
-          path: dist/*
-      # Nach dem Hochladen: Das fremde Prüfprogramm kommt so nie mit den fertigen Dateien in Berührung.
-      - name: Beispielrechnungen prüfen (ZUGFeRD, XRechnung, PDF/A-3)
-        run: |
-          curl -fsSL --proto '=https' -o mustang.jar https://github.com/ZUGFeRD/mustangproject/releases/download/core-$MUSTANG_VERSION/Mustang-CLI-$MUSTANG_VERSION.jar
-          printf '%s\0' beispiele/* | xargs -0 -n1 -P4 java -jar mustang.jar --action validate --disable-file-logging --source
+  # neben dem Bauen statt davor, mit dem Zwischenspeicher der CI
+  test:
+    needs: version
+    if: needs.version.outputs.bauen == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  pakete:
+    needs: version
+    if: needs.version.outputs.bauen == 'true'
+    uses: DcBexter/rust-bausteine/.github/workflows/rust-pakete.yml@f414fa3d8417bca2bd3733e59b16389fb2487cd5 # v0.3.1
+    with:
+      name: JustizBeleg
+      programm: justizbeleg
+      deb-recommends: mesa-vulkan-drivers, dbus, xdg-utils, xdg-user-dirs, xdg-desktop-portal | zenity, pkexec | policykit-1
+      rpm-recommends: mesa-vulkan-drivers, xdg-utils, xdg-user-dirs, xdg-desktop-portal, polkit
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [testen, bauen]
-    runs-on: ubuntu-latest
+    needs: [version, test, pakete]
     permissions:
       contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: dist
-          merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "JustizBeleg $GITHUB_REF_NAME" --generate-notes
-        env:
-          GH_TOKEN: ${{ github.token }}
+    uses: DcBexter/rust-bausteine/.github/workflows/rust-release.yml@f414fa3d8417bca2bd3733e59b16389fb2487cd5 # v0.3.1
+    with:
+      name: JustizBeleg
+      tag: ${{ needs.version.outputs.tag }}
