@@ -6,7 +6,7 @@ use crate::update::PROGRAMM;
 use crate::{dateiname, schreiben, speichern};
 use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Stroke, vec2};
-use egui_look::{Pal, bold, button, danger_button, icon, icon_button, main_button, pal, step};
+use rust_bausteine::look::{Pal, bold, button, danger_button, icon, icon_button, main_button, pal, step};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -104,7 +104,7 @@ struct App {
     blaettern: f32,
     /// Die Ordnerauswahl braucht das Fenster und öffnet sich deshalb erst am Ende des Bildaufbaus.
     ordner_waehlen: bool,
-    update: egui_app_update::Updater,
+    update: rust_bausteine::update::Updater,
     logo: egui::TextureHandle,
 }
 
@@ -257,7 +257,7 @@ fn hinweis(ui: &mut egui::Ui, text: impl Into<String>) {
 }
 
 fn karte(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)) {
-    egui_look::card(ui, |ui| {
+    rust_bausteine::look::card(ui, |ui| {
         ui.heading(titel);
         inhalt(ui);
     });
@@ -1058,8 +1058,8 @@ impl App {
     /// Die Fenster für Updates und über das Programm, zuletzt gezeichnet.
     fn update_fenster(&mut self, ctx: &egui::Context) {
         match self.update.show(ctx, self.logo.id(), &mut self.s.update) {
-            Some(egui_app_update::Event::Save) => self.daten_sichern(),
-            Some(egui_app_update::Event::Install(version)) => {
+            Some(rust_bausteine::update::Event::Save) => self.daten_sichern(),
+            Some(rust_bausteine::update::Event::Install(version)) => {
                 // Die neue Version liest beides beim Start.
                 if self.e == self.stand {
                     let _ = std::fs::remove_file(entwurf_datei());
@@ -1635,7 +1635,7 @@ impl App {
         for t in texte.iter() {
             ui.label(if texte.len() > 1 { format!("•  {t}") } else { t.clone() });
         }
-        egui_look::buttons(ui, |ui| {
+        rust_bausteine::look::buttons(ui, |ui| {
             if haupt(ui, "OK", neu) {
                 offen = false;
             }
@@ -1664,7 +1664,7 @@ impl App {
             ui.add_space(step::S);
         }
         hinweis(ui, format!("Gespeichert in {}. Später zu finden unter „Meine Rechnungen“.", self.s.ordner));
-        egui_look::buttons(ui, |ui| {
+        rust_bausteine::look::buttons(ui, |ui| {
             if haupt(ui, "Rechnung ansehen", neu) {
                 oeffnen = dateien.first().cloned();
             }
@@ -1685,7 +1685,7 @@ impl App {
         let mut offen = true;
         dialog_kopf(ui, icon::WARNING_CIRCLE, |p| p.danger, &format!("Rechnung {} ersetzen?", self.e.nummer.trim()));
         ui.label("Die bisherige Fassung wird überschrieben. Das ist nur in Ordnung, solange die Rechnung noch nicht verschickt ist.");
-        egui_look::buttons(ui, |ui| {
+        rust_bausteine::look::buttons(ui, |ui| {
             if haupt(ui, "Ersetzen", neu) {
                 offen = false;
                 self.schreibe_rechnung();
@@ -1701,7 +1701,7 @@ impl App {
         let mut offen = true;
         dialog_kopf(ui, icon::WARNING_CIRCLE, |p| p.danger, "Die Rechnung ist noch nicht gespeichert");
         ui.label("Sollen die Eingaben verworfen werden?");
-        egui_look::buttons(ui, |ui| {
+        rust_bausteine::look::buttons(ui, |ui| {
             if haupt(ui, "Weiter an der Rechnung schreiben", neu) {
                 offen = false;
                 self.gehe_zu(Seite::Rechnung);
@@ -1719,7 +1719,7 @@ impl App {
         let name = self.s.gerichte.get(i).map(|g| g.name.clone()).unwrap_or_default();
         dialog_kopf(ui, icon::WARNING_CIRCLE, |p| p.danger, "Empfänger löschen?");
         ui.label(format!("„{name}“ wird aus der Liste entfernt. Schon erstellte Rechnungen bleiben erhalten."));
-        egui_look::buttons(ui, |ui| {
+        rust_bausteine::look::buttons(ui, |ui| {
             if danger_button(ui, "Löschen").clicked() {
                 offen = false;
                 self.s.gerichte.remove(i);
@@ -1765,7 +1765,7 @@ impl App {
         });
         hinweis(ui, "Geschäftsstelle oder Straße: Eines von beiden genügt.");
         hinweis(ui, "Die Leitweg-ID haben nur Behörden und Gerichte. Sie teilen sie auf Nachfrage mit.");
-        egui_look::buttons(ui, |ui| {
+        rust_bausteine::look::buttons(ui, |ui| {
             if main_button(ui, "Speichern").clicked() {
                 *fehler = empfaenger_fehler(g);
                 if fehler.is_empty() {
@@ -1797,7 +1797,7 @@ impl App {
         ui.label("Für den nächsten Termin in derselben Sache: „Meine Rechnungen“ öffnen und „Als Vorlage“ wählen. Aufgerundet wird nur der letzte Termin.");
         ui.add_space(step::S);
         hinweis(ui, "Tasten: F1 Hilfe, Strg+N neue Rechnung, Strg+S Rechnung speichern, Strg+Plus und Strg+Minus Schriftgröße.");
-        egui_look::buttons(ui, |ui| offen = !haupt(ui, "Schließen", neu));
+        rust_bausteine::look::buttons(ui, |ui| offen = !haupt(ui, "Schließen", neu));
         offen
     }
 
@@ -1816,7 +1816,7 @@ impl App {
     fn dialog(&mut self, ctx: &egui::Context) {
         let Some(mut d) = self.dialog.take() else { return };
         let neu = std::mem::take(&mut self.dialog_neu);
-        let r = egui::Modal::new(egui::Id::unique(("dialog", std::mem::discriminant(&d)))).frame(egui_look::dialog_frame(ctx)).show(ctx, |ui| {
+        let r = egui::Modal::new(egui::Id::unique(("dialog", std::mem::discriminant(&d)))).frame(rust_bausteine::look::dialog_frame(ctx)).show(ctx, |ui| {
             ui.set_width(660.0);
             self.dialog_inhalt(ui, &mut d, neu)
         });
@@ -1951,7 +1951,7 @@ fn symbolbild() -> egui::IconData {
 }
 
 fn aussehen(ctx: &egui::Context) {
-    egui_look::set_up(ctx, egui_look::Density::Large);
+    rust_bausteine::look::set_up(ctx, rust_bausteine::look::Density::Large);
     // Wer hier schreibt, sieht oft nicht mehr so gut: Ränder, Häkchen und die Bildlaufleiste sind deshalb kräftiger als sonst.
     ctx.all_styles_mut(|st| {
         // Breite, immer sichtbare Bildlaufleiste statt der schwebenden, der Griff in der Farbe der Schrift.
@@ -1994,7 +1994,7 @@ fn app_laden(ctx: &egui::Context) -> App {
         schliessen: false,
         ordner_waehlen: false,
         blaettern: 0.0,
-        update: egui_app_update::Updater::new(PROGRAMM),
+        update: rust_bausteine::update::Updater::new(PROGRAMM),
         logo: ctx.load_texture("logo", logo, Default::default()),
         s,
     };
@@ -2096,7 +2096,7 @@ mod tests {
     /// Farben und Abstände kommen aus dem gemeinsamen Aussehen. Ausnahmen brauchen `// look: Grund`.
     #[test]
     fn gemeinsames_aussehen() {
-        egui_look::check::sources(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
+        rust_bausteine::look::check::sources(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
     }
 
     /// Messung mit vielen Daten: `JUSTIZBELEG_DATEN=… cargo test --release messen -- --ignored --nocapture`
