@@ -37,16 +37,22 @@ fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> Resu
     if ist_xrechnung(e) {
         dateien.push((xml_datei.clone(), xml(s, e, &r).into_bytes()));
     }
-    std::fs::create_dir_all(ordner).map_err(|f| format!("Ordner {} lässt sich nicht anlegen: {f}", ordner.display()))?;
+    std::fs::create_dir_all(ordner)
+        .map_err(|f| format!("Ordner {} lässt sich nicht anlegen: {f}", ordner.display()))?;
     if !ersetzen && let Some((p, _)) = dateien.iter().find(|(p, _)| p.exists()) {
-        return Err(format!("{} gibt es schon. Bitte eine neue Rechnungsnummer wählen oder die Rechnung unter „Meine Rechnungen“ ändern.", p.display()));
+        return Err(format!(
+            "{} gibt es schon. Bitte eine neue Rechnungsnummer wählen oder die Rechnung unter „Meine Rechnungen“ ändern.",
+            p.display()
+        ));
     }
     for (p, inhalt) in &dateien {
-        schreiben(p, inhalt).map_err(|f| format!("{} lässt sich nicht speichern. Ist die Datei noch geöffnet? ({f})", p.display()))?;
+        schreiben(p, inhalt)
+            .map_err(|f| format!("{} lässt sich nicht speichern. Ist die Datei noch geöffnet? ({f})", p.display()))?;
     }
     if ersetzen && !ist_xrechnung(e) && xml_datei.exists() {
         // Sonst läge neben dem neuen PDF noch das XML mit den alten Angaben.
-        std::fs::remove_file(&xml_datei).map_err(|f| format!("{} ist veraltet, lässt sich aber nicht löschen: {f}", xml_datei.display()))?;
+        std::fs::remove_file(&xml_datei)
+            .map_err(|f| format!("{} ist veraltet, lässt sich aber nicht löschen: {f}", xml_datei.display()))?;
     }
     Ok(dateien.into_iter().map(|(p, _)| p).collect())
 }
@@ -96,7 +102,11 @@ fn main() {
     }
     if let Err(f) = oberflaeche::starten() {
         // Unter Windows gibt es keine Konsole, der Fehler bliebe sonst unsichtbar.
-        rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("JustizBeleg startet nicht").set_description(f.to_string()).show();
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("JustizBeleg startet nicht")
+            .set_description(f.to_string())
+            .show();
         std::process::exit(1);
     }
 }

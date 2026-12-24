@@ -1,6 +1,8 @@
 //! Sichtbare Rechnung als PDF/A-3 mit eingebettetem XML (ZUGFeRD).
 
-use crate::rechnung::{Eingabe, Rechnung, Stammdaten, Zeit, datum, datum_text, euro, faellig, ist_xrechnung, minuten, xml, zeit_text};
+use crate::rechnung::{
+    Eingabe, Rechnung, Stammdaten, Zeit, datum, datum_text, euro, faellig, ist_xrechnung, minuten, xml, zeit_text,
+};
 use chrono::{Datelike, Local, Timelike};
 use krilla::color::rgb;
 use krilla::configure::{Archival, ConfigurationBuilder};
@@ -123,7 +125,12 @@ fn kopf(b: &mut Blatt, s: &Stammdaten, e: &Eingabe, r: &Rechnung) {
     b.y += 14.0;
     b.text(LINKS, 9.0, false, s.zusatz.trim());
     b.y = 60.0;
-    for z in [s.strasse.trim().to_string(), format!("{} {}", s.plz.trim(), s.ort.trim()), format!("Tel. {}", s.telefon.trim()), s.email.trim().into()] {
+    for z in [
+        s.strasse.trim().to_string(),
+        format!("{} {}", s.plz.trim(), s.ort.trim()),
+        format!("Tel. {}", s.telefon.trim()),
+        s.email.trim().into(),
+    ] {
         b.rechts(RECHTS, 9.0, false, &z);
         b.y += 12.0;
     }
@@ -143,9 +150,7 @@ fn kopf(b: &mut Blatt, s: &Stammdaten, e: &Eingabe, r: &Rechnung) {
     b.text(LINKS, 11.0, false, &format!("{} {}", g.plz.trim(), g.ort.trim()));
     let ende_anschrift = b.y;
 
-    let mut daten = vec![
-        ("Rechnungsnummer", e.nummer.trim().to_string()), ("Rechnungsdatum", datum_text(r.datum)),
-    ];
+    let mut daten = vec![("Rechnungsnummer", e.nummer.trim().to_string()), ("Rechnungsdatum", datum_text(r.datum))];
     // Der Tag der Leistung ist Pflicht (§ 14 UStG). Sonst steht er bei den Tätigkeiten.
     if let (None, Some((_, bis))) = (r.zeit, r.zeitraum) {
         daten.push(("Leistungsdatum", datum_text(bis)));
@@ -249,7 +254,11 @@ fn posten(b: &mut Blatt, r: &Rechnung) {
     for p in &r.positionen {
         let name = b.umbruch(&p.name, 9.0, false, 230.0);
         // Die Termine stehen schon in der Zeitaufstellung.
-        let detail = if p.detail.is_empty() || matches!(p.einheit, "HUR" | "MIN") { vec![] } else { b.umbruch(&p.detail, 7.5, false, 230.0) };
+        let detail = if p.detail.is_empty() || matches!(p.einheit, "HUR" | "MIN") {
+            vec![]
+        } else {
+            b.umbruch(&p.detail, 7.5, false, 230.0)
+        };
         if b.platz(name.len() as f32 * 12.0 + detail.len() as f32 * 10.0) {
             posten_kopf(b);
         }
@@ -287,7 +296,15 @@ fn summen(b: &mut Blatt, s: &Stammdaten, r: &Rechnung) {
     b.text(320.0, 11.0, true, "Rechnungsbetrag");
     b.rechts(RECHTS, 11.0, true, &euro(r.brutto));
     b.y += 34.0;
-    b.text(LINKS, 9.0, false, &format!("Bitte überweisen Sie den Betrag bis zum {} unter Angabe der Rechnungsnummer auf folgendes Konto:", datum_text(faellig(s, r))));
+    b.text(
+        LINKS,
+        9.0,
+        false,
+        &format!(
+            "Bitte überweisen Sie den Betrag bis zum {} unter Angabe der Rechnungsnummer auf folgendes Konto:",
+            datum_text(faellig(s, r))
+        ),
+    );
     b.y += 14.0;
     b.text(LINKS, 9.0, true, &format!("{} · IBAN {}", s.name.trim(), iban_text(&s.iban)));
 }
@@ -323,7 +340,10 @@ fn zeichne(seiten: Vec<Vec<Element>>, s: &Stammdaten, e: &Eingabe, r: &Rechnung)
     let anzahl = seiten.len();
     for (i, mut elemente) in seiten.into_iter().enumerate() {
         elemente.push(Element::Text {
-            x: LINKS, y: 812.0, gr: 7.5, fett: false,
+            x: LINKS,
+            y: 812.0,
+            gr: 7.5,
+            fett: false,
             text: format!("Rechnung {} · Seite {} von {anzahl}", e.nummer.trim(), i + 1),
         });
         let mut seite = doc.start_page_with(PageSettings::from_wh(BREITE, HOEHE).unwrap());
@@ -333,14 +353,25 @@ fn zeichne(seiten: Vec<Vec<Element>>, s: &Stammdaten, e: &Eingabe, r: &Rechnung)
                 Element::Text { x, y, gr, fett, text } => {
                     f.set_stroke(None);
                     f.set_fill(Some(Fill { paint: rgb::Color::new(0, 0, 0).into(), ..Default::default() }));
-                    f.draw_text(Point::from_xy(x, y), fonts[fett as usize].clone(), gr, &text, false, TextDirection::LeftToRight);
+                    f.draw_text(
+                        Point::from_xy(x, y),
+                        fonts[fett as usize].clone(),
+                        gr,
+                        &text,
+                        false,
+                        TextDirection::LeftToRight,
+                    );
                 }
                 Element::Linie { y } => {
                     let mut p = PathBuilder::new();
                     p.move_to(LINKS, y);
                     p.line_to(RECHTS, y);
                     f.set_fill(None);
-                    f.set_stroke(Some(Stroke { paint: rgb::Color::new(120, 120, 120).into(), width: 0.6, ..Default::default() }));
+                    f.set_stroke(Some(Stroke {
+                        paint: rgb::Color::new(120, 120, 120).into(),
+                        width: 0.6,
+                        ..Default::default()
+                    }));
                     f.draw_path(&p.finish().unwrap());
                 }
             }
@@ -352,10 +383,15 @@ fn zeichne(seiten: Vec<Vec<Element>>, s: &Stammdaten, e: &Eingabe, r: &Rechnung)
     let jetzt = Local::now();
     let versatz = jetzt.offset().local_minus_utc() / 60;
     let zeitpunkt = DateTime::new(jetzt.year() as u16)
-        .month(jetzt.month() as u8).day(jetzt.day() as u8)
-        .hour(jetzt.hour() as u8).minute(jetzt.minute() as u8).second(jetzt.second() as u8)
-        .utc_offset_hour((versatz / 60) as i8).utc_offset_minute((versatz % 60).unsigned_abs() as u8);
-    let (datei, profil, version) = if ist_xrechnung(e) { ("xrechnung.xml", "XRECHNUNG", "3.0") } else { ("factur-x.xml", "EN 16931", "1.0") };
+        .month(jetzt.month() as u8)
+        .day(jetzt.day() as u8)
+        .hour(jetzt.hour() as u8)
+        .minute(jetzt.minute() as u8)
+        .second(jetzt.second() as u8)
+        .utc_offset_hour((versatz / 60) as i8)
+        .utc_offset_minute((versatz % 60).unsigned_abs() as u8);
+    let (datei, profil, version) =
+        if ist_xrechnung(e) { ("xrechnung.xml", "XRECHNUNG", "3.0") } else { ("factur-x.xml", "EN 16931", "1.0") };
     let fx = Namespace::new("fx", "urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#");
     let mut schema = Schema::new(fx.clone()).name("Factur-X PDFA Extension Schema");
     let mut meta = Metadata::new()
@@ -384,5 +420,7 @@ fn zeichne(seiten: Vec<Vec<Element>>, s: &Stammdaten, e: &Eingabe, r: &Rechnung)
         compress: None,
         location: None,
     });
-    doc.finish().map_err(|f| format!("Das PDF konnte nicht erstellt werden. Enthält ein Feld ungewöhnliche Zeichen, z. B. Emojis? ({f:?})"))
+    doc.finish().map_err(|f| {
+        format!("Das PDF konnte nicht erstellt werden. Enthält ein Feld ungewöhnliche Zeichen, z. B. Emojis? ({f:?})")
+    })
 }
