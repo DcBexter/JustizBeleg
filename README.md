@@ -49,11 +49,7 @@ Zum Nachlesen: [§ 8](https://www.gesetze-im-internet.de/jveg/__8.html) Rundung,
 <table>
 <tr>
 <td width="50%" align="center"><img src="packaging/bildschirm.png" alt="Meine Rechnungen: Summen für 2026 und Balken nach Monaten und Empfängern"><br><b>Statistik</b><br>Auf einen Blick sehen, wie viel in welchem Monat und für wen abgerechnet wurde.</td>
-<td width="50%" align="center"><img src="packaging/bildschirm-rechnung.png" alt="Eine Rechnung schreiben: Empfänger, Angaben zur Rechnung und Tätigkeiten"><br><b>Rechnung schreiben</b><br>Schritt für Schritt ausfüllen, der Betrag rechnet sich dabei von selbst aus.</td>
-</tr>
-<tr>
 <td width="50%" align="center"><img src="packaging/bildschirm-pdf.png" alt="Ausschnitt einer fertigen Rechnung mit Zeitaufwand, Honorar, Fahrtkosten und Umsatzsteuer"><br><b>Fertige Rechnung</b><br>Ein sauberes PDF zum Verschicken, das die E-Rechnung schon enthält.</td>
-<td width="50%" align="center"><img src="packaging/bildschirm-dunkel.png" alt="Dasselbe Formular in der dunklen Darstellung"><br><b>Dunkle Darstellung</b><br>Schont abends die Augen, und die Schrift lässt sich mit einem Klick vergrößern.</td>
 </tr>
 </table>
 
