@@ -68,7 +68,7 @@ jobs:
           mkdir dist
           if [ "$RUNNER_OS" = Windows ]; then
             cp target/release/justizbeleg.exe dist/JustizBeleg.exe
-            "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" .github/installer.iss
+            "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" packaging/windows.iss
           else
             sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends rpm
             python3 .github/lizenzen.py > dist/LIZENZEN-DRITTER.txt

@@ -1,6 +1,6 @@
 fn main() {
-    println!("cargo::rerun-if-changed=assets/symbol.ico");
+    println!("cargo::rerun-if-changed=packaging/icon.ico");
     println!("cargo::rerun-if-changed=Cargo.toml");
     #[cfg(windows)]
-    winresource::WindowsResource::new().set_icon("assets/symbol.ico").compile().expect("Programmsymbol");
+    winresource::WindowsResource::new().set_icon("packaging/icon.ico").compile().expect("Programmsymbol");
 }

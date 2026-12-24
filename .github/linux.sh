@@ -13,7 +13,7 @@ chmod 755 "$root"
 tar -czf dist/JustizBeleg-linux-x86_64.tar.gz --owner=0 --group=0 -C "$(dirname "$bin")" justizbeleg
 
 install -Dm755 "$bin" "$root/usr/bin/justizbeleg"
-install -Dm644 assets/symbol.png "$root/usr/share/icons/hicolor/256x256/apps/justizbeleg.png"
+install -Dm644 packaging/icon.png "$root/usr/share/icons/hicolor/256x256/apps/justizbeleg.png"
 install -Dm644 LICENSE "$root/usr/share/doc/justizbeleg/copyright"
 install -Dm644 dist/LIZENZEN-DRITTER.txt "$root/usr/share/doc/justizbeleg/LIZENZEN-DRITTER.txt"
 mkdir -p "$root/usr/share/applications"
