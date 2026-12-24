@@ -1040,7 +1040,6 @@ fn balken(ui: &mut egui::Ui, titel: &str, name_breite: f32, werte: &[(String, Su
     }
 }
 
-/// Ein gemeinsames Datum für alle Tätigkeiten.
 /// Ein Feld mit der Überschrift darüber, weil die Felder je nach Auswahl wechseln.
 fn mit_titel<R>(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui, egui::Id) -> R) -> R {
     ui.vertical(|ui| {
@@ -1370,7 +1369,6 @@ impl App {
         };
         self.gehe_zu(Seite::Rechnung);
         self.status = status;
-        // Beim Ändern gilt, was in der Rechnung steht.
     }
 
     fn liste_auffrischen(&mut self) {
@@ -2039,7 +2037,6 @@ impl App {
         });
     }
 
-    /// Zeigt den Dialog. Liefert `false`, wenn er geschlossen werden soll.
     /// Zeigt den Inhalt des Dialogs. `false` schließt ihn.
     fn dialog_inhalt(&mut self, ui: &mut egui::Ui, d: &mut Dialog, neu: bool) -> bool {
         match d {
