@@ -35,7 +35,7 @@ pub struct Stammdaten {
     /// Dunkles oder helles Farbschema, `None` = wie im System eingestellt.
     pub dunkel: Option<bool>,
     #[serde(flatten)]
-    pub update: egui_app_update::Settings,
+    pub update: rust_bausteine::update::Settings,
     /// Wie `update.off`. Diesen Namen lesen die Versionen bis 1.6.0, auch nach dem Zurückgehen.
     pub ohne_update_suche: bool,
     /// Die Einrichtung beim ersten Start ist durchlaufen oder übersprungen.

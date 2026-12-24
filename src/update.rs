@@ -1,6 +1,6 @@
-//! Updates und das Über-Fenster kommen aus egui-app-update. Hier steht, was dieses Programm dazu angibt.
+//! Updates und das Über-Fenster kommen aus rust-bausteine. Hier steht, was dieses Programm dazu angibt.
 
-use egui_app_update::{Program, TEXTS};
+use rust_bausteine::update::{Program, TEXTS};
 
 pub const PROGRAMM: Program = Program {
     name: "JustizBeleg",
