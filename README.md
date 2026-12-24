@@ -47,4 +47,4 @@ Zum Nachlesen: [§ 8](https://www.gesetze-im-internet.de/jveg/__8.html) Rundung,
 
 ---
 
-[MIT-Lizenz](LICENSE) · [Lizenzen der Bibliotheken](../../releases/latest/download/LIZENZEN-DRITTER.txt) · [Fehler melden](../../issues)
+[MIT-Lizenz](LICENSE) · [Lizenzen der Bibliotheken](../../releases/latest/download/LIZENZEN-DRITTER.txt) · [Fehler melden](../../issues) · [Weitere Programme](https://dcbexter.github.io)
