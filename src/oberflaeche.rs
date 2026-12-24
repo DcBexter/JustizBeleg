@@ -7,7 +7,8 @@ use crate::{dateiname, schreiben, speichern};
 use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Stroke, vec2};
 use rust_bausteine::look::{Pal, bold, button, danger_button, icon, icon_button, main_button, pal, step};
-use std::collections::HashMap;
+use rust_decimal::{Decimal, prelude::ToPrimitive};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 const NAME: &str = PROGRAMM.name;
@@ -28,6 +29,9 @@ struct Eintrag {
     pdf: PathBuf,
     eingabe: Option<Eingabe>,
     betrag: String,
+    /// Jahr und Monat des Rechnungsdatums
+    monat: Option<(i32, u32)>,
+    summe: Option<Summe>,
     /// Änderungszeit und Größe der gelesenen Eingaben. Solange sie gleich bleiben, muss die Datei nicht noch einmal geöffnet werden.
     stand: Option<Stand>,
     /// Alles, was die Zeile zeigt, in Kleinbuchstaben für die Suche.
@@ -36,15 +40,41 @@ struct Eintrag {
 
 type Stand = (std::time::SystemTime, u64);
 
+/// Zahlen einer oder mehrerer Rechnungen.
+#[derive(Clone, Copy, Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Summe {
+    anzahl: usize,
+    netto: Decimal,
+    steuer: Decimal,
+    /// Abgerechnete Zeit
+    minuten: u32,
+}
+
+impl std::ops::AddAssign for Summe {
+    fn add_assign(&mut self, x: Self) {
+        self.anzahl += x.anzahl;
+        self.netto += x.netto;
+        self.steuer += x.steuer;
+        self.minuten += x.minuten;
+    }
+}
+
 impl Eintrag {
     fn neu(pdf: PathBuf, eingabe: Option<Eingabe>, stand: Option<Stand>) -> Self {
-        let betrag = eingabe.as_ref().and_then(|e| berechne(e).ok()).map(|r| euro(r.brutto)).unwrap_or_default();
+        let r = eingabe.as_ref().and_then(|e| berechne(e).ok());
+        let betrag = r.as_ref().map(|r| euro(r.brutto)).unwrap_or_default();
+        let summe = r.map(|r| Summe { anzahl: 1, netto: r.netto, steuer: r.steuer, minuten: r.zeit.map_or(0, |z| z.abgerechnet) });
+        let monat = eingabe.as_ref().and_then(|e| datum(&e.datum).ok()).map(|d| (d.year(), d.month()));
         let text = match &eingabe {
             // Der Betrag auch ohne Tausenderpunkt
             Some(e) => format!("{} {} {} {} {}", e.nummer, e.datum, e.gericht.name, betrag, betrag.replace('.', "")),
             None => format!("{} {FREMD}", pdf.file_stem().unwrap_or_default().to_string_lossy()),
         };
-        Eintrag { pdf, eingabe, betrag, stand, text: text.to_lowercase() }
+        Eintrag { pdf, eingabe, betrag, monat, summe, stand, text: text.to_lowercase() }
+    }
+
+    fn jahr(&self) -> Option<i32> {
+        self.monat.map(|m| m.0)
     }
 
     fn lesen(pdf: PathBuf, eingaben: &Path, stand: Option<Stand>) -> Self {
@@ -95,6 +125,10 @@ struct App {
     liste: Vec<Eintrag>,
     /// Suchtext der gerade offenen Seite
     suche: String,
+    /// Gewähltes Jahr in der Liste. `None` = alle, `Some(None)` = Rechnungen ohne lesbares Datum.
+    jahr: Option<Option<i32>>,
+    /// Monate und Empfänger über der Liste zeigen
+    statistik_offen: bool,
     dialog: Option<Dialog>,
     /// Der Dialog wird zum ersten Mal gezeigt: Die wichtigste Schaltfläche bekommt den Fokus.
     dialog_neu: bool,
@@ -402,9 +436,10 @@ fn kalendertage(monat: NaiveDate) -> impl Iterator<Item = NaiveDate> {
     montag.iter_days().take(42)
 }
 
+const MONATE: [&str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+
 /// Monatsblatt, liefert den angeklickten Tag.
 fn kalender(ui: &mut egui::Ui, monat: &mut NaiveDate, gewaehlt: Option<NaiveDate>, heute: NaiveDate) -> Option<NaiveDate> {
-    const MONATE: [&str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
     const TAG: egui::Vec2 = vec2(50.0, 36.0);
     let mut wahl = None;
     ui.set_width(7.0 * TAG.x + 6.0 * step::XS);
@@ -732,6 +767,125 @@ fn listenzeile(ui: &mut egui::Ui, x: &Eintrag, oeffnen: &mut Option<PathBuf>, zi
     }
 }
 
+struct Statistik {
+    gesamt: Summe,
+    /// Nach Monaten oder Jahren, das älteste zuerst
+    zeiten: Vec<(String, Summe)>,
+    /// Die mit dem höchsten Betrag zuerst, der Rest zusammengefasst
+    empfaenger: Vec<(String, Summe)>,
+}
+
+/// Rechnungen ohne lesbaren Betrag zählen nicht mit.
+fn statistik(liste: &[(usize, &Eintrag)], nach_jahren: bool) -> Statistik {
+    const EMPFAENGER: usize = 5;
+    let mut gesamt = Summe::default();
+    let mut zeiten: BTreeMap<(i32, u32), Summe> = BTreeMap::new();
+    let mut empfaenger: HashMap<&str, Summe> = HashMap::new();
+    for (_, x) in liste {
+        let (Some(e), Some(s), Some((jahr, monat))) = (&x.eingabe, x.summe, x.monat) else { continue };
+        gesamt += s;
+        *zeiten.entry((jahr, if nach_jahren { 0 } else { monat })).or_default() += s;
+        *empfaenger.entry(e.gericht.name.trim()).or_default() += s;
+    }
+    let mut empfaenger: Vec<_> = empfaenger.into_iter().map(|(name, s)| (name.to_string(), s)).collect();
+    empfaenger.sort_by(|a, b| b.1.netto.cmp(&a.1.netto).then_with(|| a.0.cmp(&b.0)));
+    // Ein einzelner Übriger bekommt lieber seine eigene Zeile.
+    if empfaenger.len() > EMPFAENGER + 1 {
+        let rest = empfaenger.split_off(EMPFAENGER);
+        let mut summe = Summe::default();
+        rest.iter().for_each(|x| summe += x.1);
+        empfaenger.push((format!("{} weitere", rest.len()), summe));
+    }
+    let name = |(jahr, monat): (i32, u32)| if monat == 0 { jahr.to_string() } else { MONATE[monat as usize - 1].into() };
+    Statistik { gesamt, zeiten: zeiten.into_iter().map(|(k, s)| (name(k), s)).collect(), empfaenger }
+}
+
+fn rechnungen(anzahl: usize) -> String {
+    if anzahl == 1 { "1 Rechnung".into() } else { format!("{anzahl} Rechnungen") }
+}
+
+fn jahr_auswahl(ui: &mut egui::Ui, liste: &[Eintrag], jahr: &mut Option<Option<i32>>) {
+    // Die Liste ist nach Datum sortiert, gleiche Jahre stehen also beieinander.
+    let mut jahre: Vec<_> = liste.iter().map(|x| Some(x.jahr())).collect();
+    jahre.dedup();
+    if jahre.len() < 2 {
+        return;
+    }
+    jahre.push(None);
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Jahr");
+        for j in jahre {
+            let name = match j {
+                Some(Some(j)) => j.to_string(),
+                Some(None) => "Ohne Datum".into(),
+                None => "Alle".into(),
+            };
+            if ui.add(egui::Button::selectable(*jahr == j, name).frame_when_inactive(true).min_size(vec2(64.0, 38.0))).clicked() {
+                *jahr = j;
+            }
+        }
+    });
+    ui.add_space(step::S);
+}
+
+/// Die Summen der gezeigten Rechnungen, auf Wunsch mit Monaten und Empfängern.
+fn statistik_zeigen(ui: &mut egui::Ui, liste: &[(usize, &Eintrag)], nach_jahren: bool, offen: &mut bool) {
+    let st = statistik(liste, nach_jahren);
+    if st.gesamt.anzahl == 0 {
+        return;
+    }
+    let g = st.gesamt;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = step::XL;
+        for (titel, wert) in [
+            ("Rechnungen", g.anzahl.to_string()), ("Gesamtbetrag", euro(g.netto + g.steuer)), ("Ohne Umsatzsteuer", euro(g.netto)),
+            ("Umsatzsteuer", euro(g.steuer)), ("Stunden", zeit_text(g.minuten)),
+        ] {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                hinweis(ui, titel);
+                ui.label(fett(wert, 20.0));
+            });
+        }
+        if button(ui, if *offen { "Statistik ausblenden" } else { "Statistik zeigen" }).clicked() {
+            *offen = !*offen;
+        }
+    });
+    if *offen {
+        ui.add_space(step::S);
+        ui.columns(2, |ui| {
+            balken(&mut ui[0], if nach_jahren { "Nach Jahren" } else { "Nach Monaten" }, 100.0, &st.zeiten);
+            balken(&mut ui[1], "Nach Empfängern", 280.0, &st.empfaenger);
+        });
+        ui.add_space(step::S);
+        let ohne = liste.len() - g.anzahl;
+        let ohne = if ohne > 0 { format!(" {} ohne lesbaren Betrag nicht mitgezählt.", rechnungen(ohne)) } else { String::new() };
+        hinweis(ui, format!("Beträge ohne Umsatzsteuer, nach Rechnungsdatum. Ob schon bezahlt wurde, ist nicht berücksichtigt.{ohne}"));
+    }
+    ui.add_space(step::S);
+    ui.separator();
+}
+
+fn balken(ui: &mut egui::Ui, titel: &str, name_breite: f32, werte: &[(String, Summe)]) {
+    const BETRAG: f32 = 120.0;
+    ui.label(fett(titel, 16.0));
+    let groesster = werte.iter().map(|x| x.1.netto).max().unwrap_or_default();
+    let name_breite = name_breite.min(ui.available_width() * 0.4);
+    // look: Hier gibt es nichts anzuklicken. So passt ein ganzes Jahr auf eine Seite.
+    ui.spacing_mut().interact_size.y = 24.0;
+    ui.spacing_mut().item_spacing.y = step::XS;
+    for (name, s) in werte {
+        ui.horizontal(|ui| {
+            spalte(ui, name_breite, name);
+            let breite = (ui.available_width() - BETRAG - step::L).max(40.0);
+            let anteil = (s.netto / groesster).to_f32().unwrap_or_default();
+            ui.add(egui::ProgressBar::new(anteil).desired_width(breite).desired_height(14.0).corner_radius(4).fill(pal(ui).accent))
+                .on_hover_text(format!("{}, {} Std.", rechnungen(s.anzahl), zeit_text(s.minuten)));
+            spalte(ui, BETRAG, euro(s.netto));
+        });
+    }
+}
+
 /// Ein gemeinsames Datum für alle Tätigkeiten.
 /// Ein Feld mit der Überschrift darüber, weil die Felder je nach Auswahl wechseln.
 fn mit_titel<R>(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui, egui::Id) -> R) -> R {
@@ -948,6 +1102,8 @@ impl App {
         }
         self.seite = seite;
         self.suche.clear();
+        // Das neueste Jahr steht oben.
+        self.jahr = self.liste.first().map(Eintrag::jahr);
         self.status.clear();
         self.daten_sichern();
     }
@@ -1045,6 +1201,8 @@ impl App {
                 let gesichert = sichern(&eingabe_datei(&dateiname(&e.nummer)), &e);
                 self.ausfuehren(Danach::Neu(Gericht::default()));
                 self.gehe_zu(Seite::Liste);
+                // Die neue Rechnung soll zu sehen sein, auch mit einem Datum aus dem Vorjahr.
+                self.jahr = Some(datum(&e.datum).ok().map(|d| d.year()));
                 match gesichert {
                     // Ein Fehler beim Speichern der eigenen Angaben geht vor.
                     Ok(()) if self.dialog.is_some() => {}
@@ -1344,12 +1502,21 @@ impl App {
                 ui.label("Hier erscheinen alle Rechnungen, sobald die erste erstellt ist.");
                 return;
             }
+            let vorher = self.suche.clone();
             suchfeld(ui, &mut self.suche, "Nummer, Datum, Empfänger oder Betrag");
-            let treffer = treffer(&self.liste, &self.suche, |x| &x.text);
+            if self.suche != vorher {
+                // Wer sucht, weiß oft das Jahr nicht mehr.
+                self.jahr = None;
+            }
+            jahr_auswahl(ui, &self.liste, &mut self.jahr);
+            let mut treffer = treffer(&self.liste, &self.suche, |x| &x.text);
+            treffer.retain(|(_, x)| self.jahr.is_none_or(|j| x.jahr() == j));
             if treffer.is_empty() {
-                ui.label(format!("Keine Rechnung passt zu „{}“.", self.suche.trim()));
+                let ort = if self.jahr.is_some() { " in diesem Jahr" } else { "" };
+                ui.label(format!("Keine Rechnung{ort} passt zu „{}“.", self.suche.trim()));
                 return;
             }
+            statistik_zeigen(ui, &treffer, self.jahr.is_none(), &mut self.statistik_offen);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = step::L;
                 for (k, breite) in ["Nummer", "Datum", "Empfänger", "Betrag"].into_iter().zip(LISTE_BREITEN) {
@@ -1987,6 +2154,8 @@ fn app_laden(ctx: &egui::Context) -> App {
         vorhanden: None,
         liste: liste_starten(Path::new(s.ordner.trim())),
         suche: String::new(),
+        jahr: None,
+        statistik_offen: false,
         dialog: None,
         dialog_neu: false,
         status: String::new(),
@@ -2050,6 +2219,29 @@ mod tests {
     }
 
     #[test]
+    fn statistik_summiert() {
+        let (_, vorlage) = beispiel();
+        let liste: Vec<Eintrag> = (0..8)
+            .map(|i| {
+                let mut e = vorlage.clone();
+                e.datum = ["05.01.2027", "20.01.2027", "01.03.2027", "31.12.2026"][i % 4].into();
+                e.gericht.name = format!("Gericht {i}");
+                Eintrag::neu(format!("{i}.pdf").into(), Some(e), None)
+            })
+            .chain([Eintrag::neu("Scan.pdf".into(), None, None)])
+            .collect();
+        let alle: Vec<_> = liste.iter().enumerate().collect();
+        let r = berechne(&vorlage).unwrap();
+        let zahl = |x: &[(String, Summe)]| x.iter().map(|(n, s)| (n.clone(), s.anzahl)).collect::<Vec<_>>();
+        let st = statistik(&alle, true);
+        assert_eq!(st.gesamt, Summe { anzahl: 8, netto: r.netto * Decimal::from(8), steuer: r.steuer * Decimal::from(8), minuten: r.zeit.unwrap().abgerechnet * 8 });
+        assert_eq!(zahl(&st.zeiten), [("2026".into(), 2), ("2027".into(), 6)]);
+        assert_eq!((st.empfaenger.len(), zahl(&st.empfaenger)[5].clone()), (6, ("3 weitere".into(), 3)));
+        let nur: Vec<_> = alle.into_iter().filter(|(_, x)| x.jahr() == Some(2027)).collect();
+        assert_eq!(zahl(&statistik(&nur, false).zeiten), [("Januar".into(), 4), ("März".into(), 2)]);
+    }
+
+    #[test]
     fn liste_merkt_aenderungen() {
         let ordner = std::env::temp_dir().join(format!("justizbeleg-liste-{}", std::process::id()));
         let eingaben = ordner.join("eingaben");
@@ -2109,6 +2301,7 @@ mod tests {
         println!("Laden: {:?}, {} Rechnungen, {} Empfänger", t.elapsed(), app.liste.len(), app.s.gerichte.len());
         let az = app.liste.iter().find_map(|x| x.eingabe.as_ref()).map(|e| e.aktenzeichen.clone()).unwrap_or_default();
         app.e.aktenzeichen = az;
+        app.statistik_offen = true;
         let mut fenster = eframe::Frame::_new_kittest();
         let mut zeit = 0.0;
         let mut zeichne = |app: &mut App, tasten: &[egui::Key]| {
