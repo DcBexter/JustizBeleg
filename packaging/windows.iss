@@ -4,6 +4,8 @@
 #define Id "1FA26089-DF71-458C-82B9-4C88EC5D3B33"
 #define Name "JustizBeleg"
 #define Programm "justizbeleg"
+; das Setup davor lief nicht im 64-Bit-Modus, so bleibt es bei einem Deinstallationsprogramm
+#define Modus32
 #define NurDeutsch
 
 #include "..\.gemeinsam\installer\basis.iss"
