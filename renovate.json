@@ -1,25 +1,4 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "config:recommended",
-    "group:all",
-    "helpers:pinGitHubActionDigests",
-    "customManagers:githubActionsVersions"
-  ],
-  "dependencyDashboard": false,
-  "timezone": "Europe/Berlin",
-  "schedule": ["* * 1-3 * *"],
-  "automerge": true,
-  "automergeType": "pr",
-  "automergeStrategy": "squash",
-  "platformAutomerge": false,
-  "ignoreTests": false,
-  "rebaseWhen": "behind-base-branch",
-  "labels": ["dependencies"],
-  "lockFileMaintenance": {
-    "enabled": true,
-    "automerge": true,
-    "schedule": ["* * 1-3 * *"]
-  },
-  "vulnerabilityAlerts": { "enabled": true, "automerge": true }
+  "extends": ["github>DcBexter/rust-bausteine:rust", "customManagers:githubActionsVersions"]
 }
