@@ -989,6 +989,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui-app-update"
+version = "0.1.0"
+source = "git+https://github.com/DcBexter/egui-app-update?tag=v0.1.0#86bb41b2d6009b1ec12f96898b47ba6ef7ca7d94"
+dependencies = [
+ "egui",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "egui-wgpu"
 version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1943,19 +1956,18 @@ dependencies = [
 
 [[package]]
 name = "justizbeleg"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "chrono",
  "dirs",
  "eframe",
+ "egui-app-update",
  "krilla",
  "rfd",
  "rust_decimal",
  "rustybuzz",
  "serde",
  "serde_json",
- "sha2",
- "ureq",
  "windows",
  "winresource",
 ]

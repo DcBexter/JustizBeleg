@@ -34,11 +34,9 @@ pub struct Stammdaten {
     pub zoom: f32,
     /// Dunkles oder helles Farbschema, `None` = wie im System eingestellt.
     pub dunkel: Option<bool>,
-    /// Zeitpunkt der letzten Update-Suche (Unix-Sekunden) und die dabei gefundene neue Version.
-    pub update_geprueft: i64,
-    pub update_version: String,
-    /// Was seit der installierten Version neu ist, als Markdown.
-    pub update_neues: String,
+    #[serde(flatten)]
+    pub update: egui_app_update::Settings,
+    /// Wie `update.off`. Diesen Namen lesen die Versionen bis 1.6.0, auch nach dem Zurückgehen.
     pub ohne_update_suche: bool,
     /// Die Einrichtung beim ersten Start ist durchlaufen oder übersprungen.
     pub eingerichtet: bool,

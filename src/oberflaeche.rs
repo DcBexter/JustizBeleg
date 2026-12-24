@@ -2,14 +2,15 @@ use crate::rechnung::{
     ARTEN, Auslage, Eingabe, Fahrt, Gericht, Stammdaten, Termin, berechne, datum, datum_text, euro, heute, iban_ok, leitweg_ok, maengel,
     mail_ok, minuten, naechste_nummer, schreibgebuehr, telefon_ok, zahl, zeit_text,
 };
-use crate::{dateiname, pdf, schreiben, speichern, update};
+use crate::update::PROGRAMM;
+use crate::{dateiname, pdf, schreiben, speichern};
 use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, RichText, Sense, Stroke, vec2};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 
-const NAME: &str = "JustizBeleg";
+const NAME: &str = PROGRAMM.name;
 const EINRICHTUNG_STARTEN: &str = "Einrichtung starten";
 /// Füllung der wichtigsten Schaltflächen, darauf steht weiße Schrift. In beiden Farbschemata gleich.
 const KNOPFBLAU: Color32 = Color32::from_rgb(0, 95, 184);
@@ -160,23 +161,6 @@ enum Dialog {
     Empfaenger(Option<usize>, Gericht, Vec<String>),
     Loeschen(usize),
     Hilfe,
-    Ueber,
-    /// Neue Version, Rückfrage vor der Installation
-    Update(String),
-    /// Alle Versionen mit Datum
-    Versionen(Vec<(String, String)>),
-    /// Lässt sich nicht schließen, das Programm startet danach von selbst neu.
-    Installiert,
-}
-
-/// Ergebnis der Arbeit im Hintergrund.
-enum Meldung {
-    /// Von Hand angestoßen?, neue Version und was sie bringt
-    Gesucht(bool, Result<Option<(String, String)>, String>),
-    Versionen(Result<Vec<(String, String)>, String>),
-    Installiert(Result<PathBuf, String>),
-    /// Die neue Version läuft, dieses Fenster kann zu.
-    Gestartet(Result<(), String>),
 }
 
 struct App {
@@ -203,10 +187,7 @@ struct App {
     blaettern: f32,
     /// Die Ordnerauswahl braucht das Fenster und öffnet sich deshalb erst am Ende des Bildaufbaus.
     ordner_waehlen: bool,
-    /// Läuft gerade eine Update-Suche oder Installation?
-    hintergrund: Option<mpsc::Receiver<Meldung>>,
-    /// Die neue Version läuft schon und hat den gespeicherten Stand übernommen.
-    abgeloest: bool,
+    update: egui_app_update::Updater,
     logo: egui::TextureHandle,
 }
 
@@ -272,9 +253,9 @@ fn liste_starten(ordner: &Path) -> Vec<Eintrag> {
     let merker = datei().with_file_name("liste.json");
     let alt = std::fs::read(&merker).ok().and_then(|t| serde_json::from_slice::<(String, Vec<Eintrag>)>(&t).ok());
     // Eine andere Version rechnet vielleicht anders.
-    let alt = alt.filter(|(version, _)| version == update::VERSION).map(|(_, l)| l).unwrap_or_default();
+    let alt = alt.filter(|(version, _)| version == PROGRAMM.version).map(|(_, l)| l).unwrap_or_default();
     let (liste, geaendert) = liste_laden(ordner, &eingaben_ordner(), alt);
-    if geaendert && let Ok(t) = serde_json::to_vec(&(update::VERSION, &liste)) {
+    if geaendert && let Ok(t) = serde_json::to_vec(&(PROGRAMM.version, &liste)) {
         // Klappt das nicht, liest der nächste Start eben wieder alles.
         let _ = schreiben(&merker, &t);
     }
@@ -355,36 +336,6 @@ fn symbol_text(zeichen: &str, groesse: f32, farbe: Color32) -> RichText {
 
 fn hinweis(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.label(RichText::new(text).color(farben(ui).grau));
-}
-
-/// Zeigt die Beschreibung eines Releases.
-// ponytail: nur Überschriften, Aufzählungen und Fettschrift. Mehr kommt in den Beschreibungen nicht vor.
-fn markdown(ui: &mut egui::Ui, text: &str) {
-    // Sonst ist jede Zeile einer Aufzählung so hoch wie eine Schaltfläche.
-    ui.spacing_mut().interact_size.y = 0.0;
-    let absatz = |ui: &mut egui::Ui, zeile: &str| {
-        let mut job = egui::text::LayoutJob::default();
-        // Zwischen zwei ** steht jeder zweite Teil.
-        for (i, teil) in zeile.replace('`', "").split("**").enumerate() {
-            let teil = if i % 2 == 1 { fett(teil, 16.0) } else { RichText::new(teil).size(16.0) };
-            teil.append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::BOTTOM);
-        }
-        // In einer waagerechten Zeile bricht egui sonst nicht um, und der Dialog wächst über das Fenster hinaus.
-        ui.add(egui::Label::new(job).wrap());
-    };
-    for zeile in text.lines().map(str::trim).filter(|z| !z.is_empty()) {
-        if let Some(titel) = zeile.strip_prefix('#') {
-            ui.add_space(4.0);
-            ui.label(fett(titel.trim_start_matches('#').trim(), 18.0));
-        } else if let Some(punkt) = zeile.strip_prefix("- ").or_else(|| zeile.strip_prefix("* ")) {
-            ui.horizontal_top(|ui| {
-                ui.label(RichText::new("•").size(16.0));
-                absatz(ui, punkt);
-            });
-        } else {
-            absatz(ui, zeile);
-        }
-    }
 }
 
 fn hauptknopf(ui: &mut egui::Ui, text: &str) -> egui::Response {
@@ -1071,6 +1022,7 @@ impl App {
     }
 
     fn daten_sichern(&mut self) {
+        self.s.ohne_update_suche = self.s.update.off;
         if let Err(f) = sichern(&datei(), &self.s) {
             self.fehler("Speichern hat nicht geklappt", format!("Die eigenen Angaben konnten nicht gespeichert werden: {f}"));
         }
@@ -1192,105 +1144,50 @@ impl App {
         }
     }
 
-    fn im_hintergrund(&mut self, ctx: &egui::Context, arbeit: impl FnOnce() -> Meldung + Send + 'static) {
-        let (senden, empfangen) = mpsc::channel();
-        self.hintergrund = Some(empfangen);
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = senden.send(arbeit());
-            ctx.request_repaint();
-        });
-    }
-
-    fn update_suchen(&mut self, ctx: &egui::Context, von_hand: bool) {
-        self.im_hintergrund(ctx, move || Meldung::Gesucht(von_hand, update::suchen()));
-    }
-
-    fn installieren(&mut self, ctx: &egui::Context, version: String) {
-        self.im_hintergrund(ctx, move || Meldung::Installiert(update::installieren(&version)));
-        self.zeige(Dialog::Installiert);
-    }
-
-    fn meldung_abholen(&mut self, ctx: &egui::Context) {
-        let Some(m) = self.hintergrund.as_ref().and_then(|h| h.try_recv().ok()) else { return };
-        self.hintergrund = None;
-        match m {
-            Meldung::Gesucht(von_hand, Ok(gefunden)) => {
-                self.s.update_geprueft = chrono::Utc::now().timestamp();
-                (self.s.update_version, self.s.update_neues) = gefunden.unwrap_or_default();
-                self.daten_sichern();
-                if von_hand {
-                    self.zeige(if self.s.update_version.is_empty() {
-                        Dialog::Hinweis("Alles aktuell".into(), vec![format!("Version {} ist die neueste.", update::VERSION)])
-                    } else {
-                        Dialog::Update(self.s.update_version.clone())
-                    });
+    /// Die Fenster für Updates und über das Programm, zuletzt gezeichnet.
+    fn update_fenster(&mut self, ctx: &egui::Context) {
+        match self.update.show(ctx, self.logo.id(), &mut self.s.update) {
+            Some(egui_app_update::Event::Save) => self.daten_sichern(),
+            Some(egui_app_update::Event::Install(version)) => {
+                // Die neue Version liest beides beim Start.
+                if self.e == self.stand {
+                    let _ = std::fs::remove_file(entwurf_datei());
+                } else if let Err(f) = sichern(&entwurf_datei(), &(&self.e, &self.vorhanden)) {
+                    return self.fehler("Update nicht installiert", format!("Die angefangene Rechnung ließ sich nicht zwischenspeichern. Bitte vorher fertigstellen. ({f})"));
                 }
-            }
-            // Ohne Internet soll der Start nicht mit einer Fehlermeldung beginnen.
-            Meldung::Gesucht(false, Err(_)) => {}
-            Meldung::Gesucht(true, Err(f)) => self.fehler("Die Suche nach Updates hat nicht geklappt", f),
-            Meldung::Versionen(Ok(v)) => self.zeige(Dialog::Versionen(v)),
-            Meldung::Versionen(Err(f)) => self.fehler("Die Versionen ließen sich nicht laden", f),
-            Meldung::Installiert(Err(f)) => {
-                self.dialog = None;
-                self.fehler("Die Installation hat nicht geklappt", f);
-            }
-            Meldung::Installiert(Ok(exe)) => {
-                if self.e != self.stand
-                    && let Err(f) = sichern(&entwurf_datei(), &(&self.e, &self.vorhanden))
-                {
-                    // Lieber von Hand neu starten lassen als die Eingaben verlieren.
-                    self.dialog = None;
-                    return self.fehler("Update installiert", format!("Es wirkt nach dem nächsten Start. Die angefangene Rechnung bitte vorher fertigstellen, sie ließ sich nicht zwischenspeichern: {f}"));
-                }
-                // Vor dem Start speichern, damit die neue Version den letzten Stand liest.
                 self.daten_sichern();
-                self.dialog = Some(Dialog::Installiert);
-                self.im_hintergrund(ctx, move || Meldung::Gestartet(update::starten(&exe)));
+                self.update.install(ctx, version);
             }
-            Meldung::Gestartet(Ok(())) => {
-                self.abgeloest = true;
-                self.schliessen = true;
-            }
-            Meldung::Gestartet(Err(f)) => {
-                let _ = std::fs::remove_file(entwurf_datei());
-                self.dialog = None;
-                self.fehler("Die neue Version ließ sich nicht starten", f);
-            }
+            None => {}
         }
     }
 
     fn update_knopf(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let neue = !self.s.update_version.is_empty();
-        if self.hintergrund.is_some() {
-            bandknopf(ui, symbol::SUCHEN, "Suche\nläuft …", false, false);
-        } else {
-            if neue {
-                if bandknopf(ui, symbol::LADEN, "Update\ninstallieren", true, true) {
-                    self.zeige(Dialog::Update(self.s.update_version.clone()));
-                }
-            } else if bandknopf(ui, symbol::SUCHEN, "Updates\nsuchen", false, true) {
-                self.update_suchen(&ctx, true);
+        let neue = self.update.newer(&self.s.update).is_some();
+        if neue {
+            if bandknopf(ui, symbol::LADEN, "Update\ninstallieren", true, true) {
+                self.update.open_newer();
             }
-            let (rect, r) = ui.allocate_exact_size(vec2(26.0, 84.0), Sense::click());
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Weitere Möglichkeiten zum Update"));
-            let rahmen = if r.has_focus() { Stroke::new(2.0, farben(ui).blau) } else { Stroke::NONE };
-            ui.painter().rect(rect, 6.0, if r.hovered() { farben(ui).schwebt } else if neue { farben(ui).hellblau } else { Color32::TRANSPARENT }, rahmen, egui::StrokeKind::Inside);
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, symbol::PFEIL, FontId::new(16.0, FontFamily::Name("symbole".into())), farben(ui).blau);
-            egui::Popup::menu(&r).show(|ui| {
-                if neue && ui.button("Erneut nach Updates suchen").clicked() {
-                    self.update_suchen(&ctx, true);
-                }
-                if ui.button("Andere Version installieren …").clicked() {
-                    self.im_hintergrund(&ctx, || Meldung::Versionen(update::versionen()));
-                }
-                if ui.button("Was ist neu?").clicked() {
-                    ctx.open_url(egui::OpenUrl::new_tab(format!("{}/releases", update::REPO)));
-                }
-            });
+        } else if bandknopf(ui, symbol::SUCHEN, "Updates\nsuchen", false, true) {
+            self.update.look(&ctx);
         }
+        let (rect, r) = ui.allocate_exact_size(vec2(26.0, 84.0), Sense::click());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Weitere Möglichkeiten zum Update"));
+        let rahmen = if r.has_focus() { Stroke::new(2.0, farben(ui).blau) } else { Stroke::NONE };
+        ui.painter().rect(rect, 6.0, if r.hovered() { farben(ui).schwebt } else if neue { farben(ui).hellblau } else { Color32::TRANSPARENT }, rahmen, egui::StrokeKind::Inside);
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, symbol::PFEIL, FontId::new(16.0, FontFamily::Name("symbole".into())), farben(ui).blau);
+        egui::Popup::menu(&r).show(|ui| {
+            if neue && ui.button("Erneut nach Updates suchen").clicked() {
+                self.update.look(&ctx);
+            }
+            if ui.button("Andere Version installieren …").clicked() {
+                self.update.list_versions(&ctx);
+            }
+            if ui.button("Was ist neu?").clicked() {
+                ctx.open_url(egui::OpenUrl::new_tab(format!("{}/releases", PROGRAMM.repo)));
+            }
+        });
     }
 
     fn menueband(&mut self, ui: &mut egui::Ui) {
@@ -1327,7 +1224,7 @@ impl App {
                     self.zeige(Dialog::Hilfe);
                 }
                 if bandknopf(ui, symbol::INFO, "Über", false, true) {
-                    self.zeige(Dialog::Ueber);
+                    self.update.open_about();
                 }
                 self.update_knopf(ui);
             });
@@ -1814,17 +1711,12 @@ impl App {
             Dialog::Loeschen(i) => self.dialog_loeschen(ui, *i, neu),
             Dialog::Empfaenger(platz, g, fehler) => self.dialog_empfaenger(ui, *platz, g, fehler, neu),
             Dialog::Hilfe => Self::dialog_hilfe(ui, neu),
-            Dialog::Ueber => self.dialog_ueber(ui, neu),
-            Dialog::Update(version) => self.dialog_update(ui, version, neu),
-            Dialog::Versionen(alle) => self.dialog_versionen(ui, alle, neu),
-            Dialog::Installiert => Self::dialog_installiert(ui),
         }
     }
 
     fn dialog_hinweis(&mut self, ui: &mut egui::Ui, titel: &str, texte: &[String], neu: bool) -> bool {
         let mut offen = true;
-        let gut = titel == "Alles aktuell";
-        dialog_kopf(ui, if gut { symbol::FERTIG } else { symbol::ACHTUNG }, |f| if gut { f.gruen } else { f.rot }, titel);
+        dialog_kopf(ui, symbol::ACHTUNG, |f| f.rot, titel);
         for t in texte.iter() {
             ui.label(if texte.len() > 1 { format!("•  {t}") } else { t.clone() });
         }
@@ -1997,119 +1889,6 @@ impl App {
         offen
     }
 
-    fn dialog_ueber(&mut self, ui: &mut egui::Ui, neu: bool) -> bool {
-        let mut offen = true;
-        ui.horizontal(|ui| {
-            ui.add(egui::Image::new(&self.logo).fit_to_exact_size(vec2(64.0, 64.0)));
-            ui.vertical(|ui| {
-                ui.label(fett(NAME, 25.0));
-                ui.label(format!("Version {}", update::VERSION));
-            });
-        });
-        ui.add_space(10.0);
-        ui.label("Schreibt E-Rechnungen im Format ZUGFeRD und XRechnung.");
-        ui.add_space(8.0);
-        egui::Grid::new("ueber").num_columns(2).spacing([18.0, 6.0]).show(ui, |ui| {
-            for (was, text, ziel) in [
-                ("Entwickelt von", "Milan Burgmann (DcBexter)", "https://github.com/DcBexter".to_string()),
-                ("Quelltext", update::REPO, update::REPO.to_string()),
-                ("Fehler melden", "Auf GitHub", format!("{}/issues", update::REPO)),
-                ("Bibliotheken", "Lizenztexte herunterladen", format!("{}/releases/latest/download/LIZENZEN-DRITTER.txt", update::REPO)),
-            ] {
-                ui.label(was);
-                if ui.link(RichText::new(text).color(farben(ui).blau).underline()).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(ziel));
-                }
-                ui.end_row();
-            }
-            ui.label("Lizenz");
-            ui.label("MIT, Open Source");
-            ui.end_row();
-        });
-        ui.add_space(6.0);
-        ui.label("Jeder darf das Programm kostenlos benutzen, verändern und weitergeben. Es gibt keine Gewähr.");
-        ui.add_space(4.0);
-        ui.collapsing("Lizenztexte anzeigen", |ui| {
-            egui::ScrollArea::vertical().max_height(200.0).auto_shrink([false, true]).show(ui, |ui| {
-                for (titel, text) in [
-                    (NAME, include_str!("../LICENSE")),
-                    ("Schrift Liberation Sans", include_str!("../assets/LiberationSans-LICENSE.txt")),
-                    ("Symbole Phosphor", include_str!("../assets/Phosphor-LICENSE.txt")),
-                ] {
-                    ui.label(fett(titel, 15.0));
-                    ui.label(RichText::new(text).size(13.0));
-                }
-            });
-        });
-        ui.add_space(8.0);
-        let mut suche = !self.s.ohne_update_suche;
-        ui.checkbox(&mut suche, "Beim Start nach Updates suchen (höchstens alle 6 Stunden)");
-        self.s.ohne_update_suche = !suche;
-        ui.add_space(14.0);
-        ui.horizontal(|ui| offen = !haupt(ui, "Schließen", neu));
-        offen
-    }
-
-    fn dialog_update(&mut self, ui: &mut egui::Ui, version: &str, neu: bool) -> bool {
-        let mut offen = true;
-        dialog_kopf(ui, symbol::LADEN, |f| f.blau, &format!("Version {version} ist da"));
-        ui.label(format!("Installiert ist Version {}. Das Programm lädt die neue Version und startet dann von selbst neu.", update::VERSION));
-        ui.label("Alle Rechnungen und Angaben bleiben erhalten, auch eine angefangene Rechnung.");
-        if !self.s.update_neues.is_empty() {
-            ui.add_space(10.0);
-            egui::Frame::new().fill(farben(ui).hintergrund).corner_radius(6).inner_margin(12).show(ui, |ui| {
-                // Bei großer Schrift oder kleinem Fenster müssen die Knöpfe darunter sichtbar bleiben.
-                let hoehe = (ui.ctx().content_rect().height() - 340.0).clamp(80.0, 240.0);
-                egui::ScrollArea::vertical().max_height(hoehe).auto_shrink([false, true]).show(ui, |ui| markdown(ui, &self.s.update_neues));
-            });
-        }
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            if haupt(ui, "Jetzt installieren", neu) {
-                offen = false;
-                self.installieren(ui.ctx(), version.to_string());
-            }
-            if knopf(ui, "Später").clicked() {
-                offen = false;
-            }
-        });
-        offen
-    }
-
-    fn dialog_versionen(&mut self, ui: &mut egui::Ui, alle: &[(String, String)], neu: bool) -> bool {
-        let mut offen = true;
-        dialog_kopf(ui, symbol::LADEN, |f| f.blau, "Andere Version installieren");
-        ui.label("Falls eine neue Version Probleme macht, lässt sich hier eine frühere installieren. Alle Rechnungen und Angaben bleiben erhalten.");
-        ui.add_space(8.0);
-        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-            egui::Grid::new("versionen").num_columns(3).striped(true).spacing([28.0, 8.0]).show(ui, |ui| {
-                for (version, datum) in alle.iter() {
-                    ui.label(fett(version, 17.0));
-                    ui.label(datum);
-                    if version == update::VERSION {
-                        ui.label("ist installiert");
-                    } else if knopf(ui, "Installieren").clicked() {
-                        offen = false;
-                        self.installieren(ui.ctx(), version.to_string());
-                    }
-                    ui.end_row();
-                }
-            });
-        });
-        ui.add_space(14.0);
-        ui.horizontal(|ui| offen &= !haupt(ui, "Abbrechen", neu));
-        offen
-    }
-
-    fn dialog_installiert(ui: &mut egui::Ui) -> bool {
-        dialog_kopf(ui, symbol::LADEN, |f| f.blau, "Die Version wird installiert");
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label("Bitte einen Moment warten, das Programm startet gleich neu.");
-        });
-        true
-    }
-
     /// Speichert den Empfänger und setzt ihn in die Rechnung ein, die gerade geschrieben wird.
     fn empfaenger_sichern(&mut self, platz: Option<usize>, g: Gericht) {
         let alt = platz.map(|i| self.s.gerichte.remove(i));
@@ -2132,7 +1911,7 @@ impl App {
         });
         // Nur Esc schließt, ein Klick daneben nicht: Sonst gingen Eingaben aus Versehen verloren.
         let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        if r.inner && (!esc || matches!(d, Dialog::Installiert)) && self.dialog.is_none() {
+        if r.inner && !esc && self.dialog.is_none() {
             self.dialog = Some(d);
         }
     }
@@ -2151,13 +1930,9 @@ impl App {
 
     /// Fragt nach, bevor eine angefangene Rechnung verloren geht.
     fn schliessen_abfangen(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested()) && !self.schliessen {
-            if matches!(self.dialog, Some(Dialog::Installiert)) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            } else if self.e != self.stand {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.zeige(Dialog::Verwerfen(Danach::Schliessen));
-            }
+        if ctx.input(|i| i.viewport().close_requested()) && !self.schliessen && !self.update.replaced() && self.e != self.stand {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.zeige(Dialog::Verwerfen(Danach::Schliessen));
         }
     }
 
@@ -2219,8 +1994,7 @@ impl eframe::App for App {
         if ctx.global_style().spacing.scroll.bar_width != balken {
             ctx.global_style_mut(|st| st.spacing.scroll.bar_width = balken);
         }
-        self.meldung_abholen(&ctx);
-        if self.dialog.is_none() && self.seite != Seite::Einrichtung {
+        if self.dialog.is_none() && !self.update.is_open() && self.seite != Seite::Einrichtung {
             self.tasten(&ctx);
         }
         self.schliessen_abfangen(&ctx);
@@ -2241,6 +2015,7 @@ impl eframe::App for App {
             self.inhalt(ui);
         });
         self.dialog(&ctx);
+        self.update_fenster(&ctx);
         if std::mem::take(&mut self.ordner_waehlen) {
             self.ordner_fragen(fenster);
         }
@@ -2250,8 +2025,11 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        if !self.abgeloest {
+        // Sonst hat die neue Version den gespeicherten Stand schon übernommen.
+        if !self.update.replaced() {
             self.daten_sichern();
+            // Bleibt übrig, wenn die Installation nicht geklappt hat.
+            let _ = std::fs::remove_file(entwurf_datei());
         }
     }
 }
@@ -2322,11 +2100,7 @@ fn app_laden(ctx: &egui::Context) -> App {
     let logo = egui::ColorImage::from_rgba_unmultiplied([symbol.width as usize, symbol.height as usize], &symbol.rgba);
     let (mut s, warnung) = laden(&datei());
     s.saetze_vorbelegen();
-    if !update::ist_neuer(&s.update_version, update::VERSION) {
-        s.update_version.clear();
-        s.update_neues.clear();
-    }
-    update::neues_kuerzen(&mut s.update_neues, update::VERSION);
+    s.update.off = s.ohne_update_suche;
     if s.zoom > 0.0 {
         ctx.set_zoom_factor(s.zoom);
     }
@@ -2347,19 +2121,17 @@ fn app_laden(ctx: &egui::Context) -> App {
         schliessen: false,
         ordner_waehlen: false,
         blaettern: 0.0,
-        hintergrund: None,
-        abgeloest: false,
+        update: egui_app_update::Updater::new(PROGRAMM),
         logo: ctx.load_texture("logo", logo, Default::default()),
         s,
     };
     if let Some((e, vorhanden)) = std::fs::read(entwurf_datei()).ok().and_then(|t| serde_json::from_slice::<(Eingabe, _)>(&t).ok()) {
         (app.e, app.vorhanden, app.seite) = (e.fahrzeit_umziehen(), vorhanden, Seite::Rechnung);
-        app.status = format!("Version {} läuft jetzt. Die angefangene Rechnung ist wieder da.", update::VERSION);
+        app.status = format!("Version {} läuft jetzt. Die angefangene Rechnung ist wieder da.", PROGRAMM.version);
         let _ = std::fs::remove_file(entwurf_datei());
     }
-    if !app.s.ohne_update_suche && update::faellig(app.s.update_geprueft, chrono::Utc::now().timestamp()) {
-        app.update_suchen(ctx, false);
-    }
+    // Erst hier steht fest, dass die Grafik läuft. Bis dahin wird die vorige Version noch gebraucht.
+    app.update.start(ctx, &app.s.update);
     if let Some(w) = warnung {
         app.fehler("Gespeicherte Angaben nicht lesbar", w);
     }
@@ -2381,8 +2153,6 @@ pub fn starten() -> eframe::Result {
         neu.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
     }
     eframe::run_native(NAME, optionen, Box::new(|cc| {
-        // Erst hier steht fest, dass die Grafik läuft. Bis dahin wird die vorige Version noch gebraucht.
-        update::aufraeumen();
         aussehen(&cc.egui_ctx);
         Ok(Box::new(app_laden(&cc.egui_ctx)))
     }))
