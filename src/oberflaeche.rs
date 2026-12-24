@@ -665,6 +665,17 @@ fn gezeichneter_fokus(ctx: &egui::Context) -> Option<egui::Response> {
     ctx.viewport(|v| v.this_pass.widgets.contains(id)).then(|| ctx.read_response(id)).flatten()
 }
 
+/// Beim Weiterschalten mit der Tastatur mitblättern. In den Listen entsteht so auch die nächste Zeile.
+fn zum_fokus_rollen(ui: &mut egui::Ui, schon_da: bool) {
+    let ctx = ui.ctx().clone();
+    if !schon_da
+        && let Some(f) = gezeichneter_fokus(&ctx)
+        && f.gained_focus()
+    {
+        ui.scroll_to_rect(f.rect.expand(12.0), None);
+    }
+}
+
 /// Feste Breite, damit die Spalten beim Blättern nicht springen. Zu langer Text erscheint beim Zeigen ganz.
 fn spalte(ui: &mut egui::Ui, breite: f32, text: impl Into<egui::WidgetText>) {
     ui.allocate_ui_with_layout(
@@ -1234,6 +1245,10 @@ fn dialog_kopf(ui: &mut egui::Ui, zeichen: &str, farbe: impl Fn(&Pal) -> Color32
         ui.label(fett(titel, 21.0));
     });
     ui.add_space(step::S);
+}
+
+fn dialog_id(d: &Dialog) -> egui::Id {
+    egui::Id::unique(("dialog", std::mem::discriminant(d)))
 }
 
 /// Die wichtigste Schaltfläche eines Dialogs hat den Fokus, die Eingabetaste löst sie aus.
@@ -2231,10 +2246,7 @@ impl App {
         ui.add_space(step::S);
         ui.label("Für den nächsten Termin in derselben Sache: „Meine Rechnungen“ öffnen und „Als Vorlage“ wählen. Aufgerundet wird nur der letzte Termin.");
         ui.add_space(step::S);
-        hinweis(
-            ui,
-            "Tasten: F1 Hilfe, Strg+N neue Rechnung, Strg+S Rechnung speichern, Strg+Plus und Strg+Minus Schriftgröße.",
-        );
+        hinweis(ui, "Tasten: F1 Hilfe, Strg+N neue Rechnung, Strg+S speichern, Strg +/− Schriftgröße.");
         rust_bausteine::look::buttons(ui, |ui| offen = !haupt(ui, "Schließen", neu));
         offen
     }
@@ -2254,12 +2266,28 @@ impl App {
     fn dialog(&mut self, ctx: &egui::Context) {
         let Some(mut d) = self.dialog.take() else { return };
         let neu = std::mem::take(&mut self.dialog_neu);
-        let r = egui::Modal::new(egui::Id::unique(("dialog", std::mem::discriminant(&d))))
-            .frame(rust_bausteine::look::dialog_frame(ctx))
-            .show(ctx, |ui| {
-                ui.set_width(660.0);
-                self.dialog_inhalt(ui, &mut d, neu)
-            });
+        let rahmen = rust_bausteine::look::dialog_frame(ctx);
+        let platz = ctx.content_rect().size() - rahmen.total_margin().sum();
+        let r = egui::Modal::new(dialog_id(&d)).frame(rahmen).show(ctx, |ui| {
+            let breite = platz.x.min(660.0);
+            ui.set_width(breite);
+            // Die Modal-Fläche gibt sonst nur etwa 350 Punkte Höhe vor, also erst hier das ganze Fenster freigeben.
+            ui.set_max_height(platz.y);
+            // Bei großer Schrift oder in einem kleinen Fenster lägen die Schaltflächen sonst außerhalb.
+            let inhalt = egui::ScrollArea::both().max_height(platz.y).max_width(breite);
+            inhalt
+                .show(ui, |ui| {
+                    // Ein frisch geöffneter Dialog bleibt oben, auch wenn sein Fokus unten liegt (etwa bei Fehlern).
+                    // Schon gezeichnet ist hier nur die Seite dahinter: Liegt der Fokus dort, gibt es nichts zu rollen.
+                    let schon_da = neu || gezeichneter_fokus(ctx).is_some();
+                    let offen = self.dialog_inhalt(ui, &mut d, neu);
+                    zum_fokus_rollen(ui, schon_da);
+                    offen
+                })
+                .inner
+        });
+        // Ein verworfener Durchgang zeigt noch nichts: Dann bleibt der Dialog "neu" für den nächsten.
+        self.dialog_neu |= neu && ctx.will_discard();
         // Nur Esc schließt, ein Klick daneben nicht: Sonst gingen Eingaben aus Versehen verloren.
         let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if r.inner && !esc && self.dialog.is_none() {
@@ -2313,13 +2341,7 @@ impl App {
                     Seite::Empfaenger => self.seite_empfaenger(ui),
                     Seite::Daten => self.seite_daten(ui),
                 }
-                // Beim Weiterschalten mit der Tastatur mitblättern. In den Listen entsteht so auch die nächste Zeile.
-                if !schon_da
-                    && let Some(f) = gezeichneter_fokus(&ctx)
-                    && f.gained_focus()
-                {
-                    ui.scroll_to_rect(f.rect.expand(12.0), None);
-                }
+                zum_fokus_rollen(ui, schon_da);
             });
         // Nicht jeder achtet auf den Scrollbalken: Sagen, dass es weiter unten noch etwas gibt.
         let sicht = bild.inner_rect;
@@ -2447,26 +2469,20 @@ fn aussehen(ctx: &egui::Context) {
     });
 }
 
-fn app_laden(ctx: &egui::Context, bild: Option<PathBuf>) -> App {
+/// Das Programm mit einer leeren Rechnung, ohne eigene Dateien anzufassen.
+fn app_neu(ctx: &egui::Context, s: Stammdaten, liste: Vec<Eintrag>) -> App {
     let symbol = symbolbild();
     let logo = egui::ColorImage::from_rgba_unmultiplied([symbol.width as usize, symbol.height as usize], &symbol.rgba);
-    let (mut s, warnung) = laden(&datei());
-    s.saetze_vorbelegen();
-    s.update.off = s.ohne_update_suche;
-    if s.zoom > 0.0 {
-        ctx.set_zoom_factor(s.zoom);
-    }
-    ctx.set_theme(farbschema(s.dunkel));
     let e = leere_eingabe(&s);
-    let mut app = App {
-        bild: bild.map(|datei| (datei, 0)),
+    App {
+        bild: None,
         stand: e.clone(),
         e,
         seite: if s.eingerichtet || !s.name.is_empty() { Seite::Rechnung } else { Seite::Einrichtung },
         streng: false,
         schritt: 0,
         vorhanden: None,
-        liste: liste_starten(Path::new(s.ordner.trim())),
+        liste,
         suche: String::new(),
         jahr: None,
         statistik_offen: false,
@@ -2479,7 +2495,20 @@ fn app_laden(ctx: &egui::Context, bild: Option<PathBuf>) -> App {
         update: rust_bausteine::update::Updater::new(PROGRAMM),
         logo: ctx.load_texture("logo", logo, Default::default()),
         s,
-    };
+    }
+}
+
+fn app_laden(ctx: &egui::Context, bild: Option<PathBuf>) -> App {
+    let (mut s, warnung) = laden(&datei());
+    s.saetze_vorbelegen();
+    s.update.off = s.ohne_update_suche;
+    if s.zoom > 0.0 {
+        ctx.set_zoom_factor(s.zoom);
+    }
+    ctx.set_theme(farbschema(s.dunkel));
+    let liste = liste_starten(Path::new(s.ordner.trim()));
+    let mut app = app_neu(ctx, s, liste);
+    app.bild = bild.map(|datei| (datei, 0));
     if let Some((e, vorhanden)) =
         std::fs::read(entwurf_datei()).ok().and_then(|t| serde_json::from_slice::<(Eingabe, _)>(&t).ok())
     {
@@ -2742,6 +2771,106 @@ mod tests {
         }
         println!("Mit der Tabulatortaste erreicht: {}", ziele.len());
         assert!(ziele.len() > 300);
+    }
+
+    #[test]
+    fn dialog_passt_ins_fenster() {
+        // Kleinstes Fenster bei größter Schrift, dann eines, in dem nichts rollen muss, dann die Hilfe bei 200 % ohne Rollen
+        let empfaenger = || Dialog::Empfaenger(None, Gericht::default(), vec!["Der Name fehlt noch.".into()]);
+        for (groesse, mindestens, ohne_rollen, dialog) in [
+            (vec2(380.0, 260.0), 200.0, false, empfaenger()),
+            (vec2(1600.0, 900.0), 600.0, true, empfaenger()),
+            (vec2(800.0, 450.0), 400.0, true, Dialog::Hilfe),
+        ] {
+            let ctx = egui::Context::default();
+            aussehen(&ctx);
+            let mut app = app_neu(&ctx, Stammdaten::default(), vec![]);
+            let schirm = egui::Rect::from_min_size(Default::default(), groesse);
+            let id = dialog_id(&dialog);
+            app.zeige(dialog);
+            let mut fenster = eframe::Frame::_new_kittest();
+            for _ in 0..3 {
+                let eingabe = egui::RawInput { screen_rect: Some(schirm), ..Default::default() };
+                ctx.run_ui(eingabe, |ui| eframe::App::ui(&mut app, ui, &mut fenster)).textures_delta.clear();
+            }
+            let rect = ctx.memory(|m| m.area_rect(id)).unwrap();
+            // Ein gerollter Dialog füllt das ganze Fenster, ohne Rollen bleibt ein Rand.
+            let rand = if ohne_rollen { schirm.shrink(1.0) } else { schirm };
+            assert!(rand.contains_rect(rect) && rect.height() > mindestens, "{rect:?}");
+        }
+    }
+
+    #[test]
+    fn folgedialog_hat_den_fokus() {
+        use egui::{Event, Key, Modifiers, RawInput};
+        let ctx = egui::Context::default();
+        // Kein Ordner, also folgt auf „Ersetzen“ eine Fehlermeldung
+        let s =
+            Stammdaten { ordner: concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/x").into(), ..Default::default() };
+        let mut app = app_neu(&ctx, s, vec![]);
+        app.zeige(Dialog::Ersetzen);
+        let mut fenster = eframe::Frame::_new_kittest();
+        let mut schritt = |events| {
+            let ein = RawInput { events, ..Default::default() };
+            ctx.run_ui(ein, |ui| eframe::App::ui(&mut app, ui, &mut fenster)).textures_delta.clear();
+            ctx.memory(|m| m.focused())
+        };
+        schritt(vec![]);
+        let ersetzen = schritt(vec![]);
+        let (key, modifiers) = (Key::Enter, Modifiers::NONE);
+        schritt(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+        schritt(vec![]);
+        let ok = schritt(vec![]);
+        assert!(matches!(app.dialog, Some(Dialog::Hinweis(..))));
+        assert!(ok.is_some() && ok != ersetzen, "{ersetzen:?} -> {ok:?}");
+    }
+
+    #[test]
+    fn dialog_rollt_mit_tab_mit() {
+        use egui::{Event, Key, Modifiers, RawInput};
+        let schirm = egui::Rect::from_min_size(Default::default(), vec2(380.0, 260.0));
+        let ctx = egui::Context::default();
+        aussehen(&ctx);
+        let mut app = app_neu(&ctx, Stammdaten::default(), vec![]);
+        let dialog = || Dialog::Empfaenger(None, Gericht::default(), vec![]);
+        app.zeige(dialog());
+        let mut fenster = eframe::Frame::_new_kittest();
+        // Die Rollanimation braucht verstrichene Zeit, also jeder Schritt 1/30 Sekunde weiter
+        let mut zeit = 0.0;
+        let mut schritt = |ereignisse: Vec<Event>| {
+            zeit += 1.0 / 30.0;
+            let ein =
+                RawInput { screen_rect: Some(schirm), events: ereignisse, time: Some(zeit), ..Default::default() };
+            ctx.run_ui(ein, |ui| eframe::App::ui(&mut app, ui, &mut fenster)).textures_delta.clear();
+        };
+        for _ in 0..3 {
+            schritt(vec![]);
+        }
+        // Nach dem Öffnen ist das erste Feld mit dem Fokus oben, der Dialog ist nicht nach unten gerollt
+        let anfang = ctx.memory(|m| m.focused()).unwrap();
+        let erstes = ctx.read_response(anfang).unwrap();
+        assert!(erstes.rect.min.y < schirm.min.y + 120.0, "Dialog beim Öffnen gerollt: {:?}", erstes.rect);
+        let taste =
+            Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let mut gesehen = std::collections::HashSet::new();
+        for _ in 0..30 {
+            schritt(vec![taste.clone()]);
+            for _ in 0..20 {
+                schritt(vec![]);
+            }
+            let id = ctx.memory(|m| m.focused()).unwrap();
+            let knopf = ctx.read_response(id).unwrap();
+            assert!(
+                (knopf.interact_rect.height() - knopf.rect.height()).abs() < 1.0,
+                "Fokus außerhalb des sichtbaren Teils: {:?} von {:?}",
+                knopf.interact_rect,
+                knopf.rect
+            );
+            if !gesehen.insert(id) {
+                break;
+            }
+        }
+        assert!(gesehen.len() >= 8, "Nur {} Felder mit Tab erreicht", gesehen.len());
     }
 
     #[test]
