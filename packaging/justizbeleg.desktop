@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=JustizBeleg
+Comment=E-Rechnungen schreiben (ZUGFeRD und XRechnung)
+Exec=justizbeleg
+Icon=justizbeleg
+Categories=Office;Finance;
+Keywords=Rechnung;E-Rechnung;ZUGFeRD;XRechnung;JVEG;
+Terminal=false
+StartupNotify=true

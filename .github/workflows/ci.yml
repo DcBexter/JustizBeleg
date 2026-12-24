@@ -1,0 +1,42 @@
+# Format, Clippy, Tests und Beispielrechnungen. Die Schritte stehen in DcBexter/rust-bausteine, Pakete baut nur release.yml.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'LICENSE']
+  # ohne paths-ignore: main verlangt beide Prüfungen, sonst hinge ein PR nur mit Doku fest
+  pull_request:
+  workflow_dispatch:
+  workflow_call: # von release.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  # github.workflow ist beim Aufruf aus release.yml deren Name, so bricht keiner den anderen ab
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # renovate: datasource=github-releases depName=ZUGFeRD/mustangproject extractVersion=^core-(?<version>.+)$
+  MUSTANG_VERSION: 2.27.0
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: DcBexter/rust-bausteine/ablauf/pruefen@83a850dd3178a643d11cce13c0116996c7c9a208 # v0.4.2
+      - name: Beispielrechnungen prüfen (ZUGFeRD, XRechnung, PDF/A-3)
+        if: runner.os == 'Linux'
+        run: |
+          cargo run --locked -- --selftest beispiele
+          test "$(ls beispiele | wc -l)" = 5
+          curl -fsSL --proto '=https' -o mustang.jar https://github.com/ZUGFeRD/mustangproject/releases/download/core-$MUSTANG_VERSION/Mustang-CLI-$MUSTANG_VERSION.jar
+          printf '%s\0' beispiele/* | xargs -0 -n1 -P4 java -jar mustang.jar --action validate --disable-file-logging --source

@@ -1,8 +1,8 @@
-<h1 align="center"><img src="assets/logo.png" alt="JustizBeleg" width="800"></h1>
+<h1 align="center"><img src="packaging/logo.png" alt="JustizBeleg" width="800"></h1>
 
 <p align="center">
 <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/DcBexter/JustizBeleg?label=Version" alt="Version"></a>
-<a href="../../actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/DcBexter/JustizBeleg/release.yml?branch=main&amp;label=Build" alt="Build"></a>
+<a href="../../actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/DcBexter/JustizBeleg/ci.yml?branch=main&amp;label=Build" alt="Build"></a>
 <a href="https://sonarcloud.io/summary/overall?id=DcBexter_JustizBeleg"><img src="https://sonarcloud.io/api/project_badges/measure?project=DcBexter_JustizBeleg&amp;metric=security_rating" alt="Sicherheit"></a>
 <a href="../../releases"><img src="https://img.shields.io/github/downloads/DcBexter/JustizBeleg/total?label=Downloads" alt="Downloads"></a>
 <a href="https://ko-fi.com/DcBexter"><img src="https://img.shields.io/badge/Ko--fi-unterst%C3%BCtzen-FF5E5B?logo=kofi&amp;logoColor=white" alt="Ko-fi"></a>
@@ -11,7 +11,7 @@
 <p align="center"><b><a href="https://www.ferd-net.de/standards/zugferd">ZUGFeRD</a> und <a href="https://xeinkauf.de/xrechnung/">XRechnung</a> einfach erstellen, inklusive Abrechnung nach <a href="https://www.gesetze-im-internet.de/jveg/">JVEG</a></b><br>
 Für Windows und Linux, kostenlos und ohne Anmeldung</p>
 
-<p align="center"><img src="assets/bildschirm.png" alt="Eine Rechnung schreiben: Empfänger, Angaben zur Rechnung und Tätigkeiten" width="800"></p>
+<p align="center"><img src="packaging/bildschirm.png" alt="Eine Rechnung schreiben: Empfänger, Angaben zur Rechnung und Tätigkeiten" width="800"></p>
 
 Schreibt [E-Rechnungen](https://e-rechnung-bund.de/e-rechnung/) für Sachverständige, Dolmetscher und alle anderen, die nach Zeit abrechnen.
 
@@ -48,4 +48,4 @@ Zum Nachlesen: [§ 8](https://www.gesetze-im-internet.de/jveg/__8.html) Rundung,
 
 ---
 
-[MIT-Lizenz](LICENSE) · [Lizenzen der Bibliotheken](../../releases/latest/download/LIZENZEN-DRITTER.txt) · [Fehler melden](../../issues) · [Weitere Programme](https://dcbexter.github.io)
+[MIT-Lizenz](LICENSE) · [Lizenzen der Bibliotheken](../../releases/latest/download/LIZENZEN.txt) · [Fehler melden](../../issues) · [Sicherheitslücke melden](SECURITY.md) · [Mitentwickeln](CONTRIBUTING.md) · [Weitere Programme](https://dcbexter.github.io)
