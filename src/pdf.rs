@@ -4,6 +4,7 @@ use crate::rechnung::{
     Eingabe, Rechnung, Stammdaten, Zeit, datum, datum_text, euro, faellig, ist_xrechnung, minuten, xml, zeit_text,
 };
 use chrono::{Datelike, Local, Timelike};
+use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
 use krilla::color::rgb;
 use krilla::configure::{Archival, ConfigurationBuilder};
 use krilla::embed::{AssociationKind, EmbeddedFile, MimeType};
@@ -15,8 +16,8 @@ use krilla::paint::{Fill, Stroke};
 use krilla::text::{Font, TextDirection};
 use krilla::{Document, SerializeSettings};
 
-pub const NORMAL: &[u8] = include_bytes!("../assets/LiberationSans-Regular.ttf");
-pub const FETT: &[u8] = include_bytes!("../assets/LiberationSans-Bold.ttf");
+const NORMAL: &[u8] = include_bytes!("../assets/LiberationSans-Regular.ttf");
+const FETT: &[u8] = include_bytes!("../assets/LiberationSans-Bold.ttf");
 
 const BREITE: f32 = 595.0;
 const HOEHE: f32 = 842.0;
@@ -29,19 +30,22 @@ enum Element {
     Linie { y: f32 },
 }
 
-struct Blatt<'a> {
-    fonts: [rustybuzz::Face<'a>; 2],
+struct Blatt {
+    fonts: [harfrust::Font; 2],
     seiten: Vec<Vec<Element>>,
     y: f32,
 }
 
-impl Blatt<'_> {
+impl Blatt {
     fn breite(&self, text: &str, gr: f32, fett: bool) -> f32 {
-        let face = &self.fonts[fett as usize];
-        let mut b = rustybuzz::UnicodeBuffer::new();
+        let font = &self.fonts[fett as usize];
+        let mut b = Buffer::new();
         b.push_str(text);
-        let g = rustybuzz::shape(face, &[], b);
-        g.glyph_positions().iter().map(|p| p.x_advance).sum::<i32>() as f32 * gr / face.units_per_em() as f32
+        b.guess_segment_properties();
+        // Wie beim Zeichnen in krilla, sonst passen Breite und Schrift nicht zusammen.
+        b.set_direction(Direction::LeftToRight);
+        harfrust::shape(&ShaperFont::new(font), &mut b, ShapeOptions::default()).expect("Richtung ist gesetzt");
+        b.glyph_positions().iter().map(|p| p.x_advance).sum::<i32>() as f32 * gr / f32::from(font.units_per_em())
     }
 
     fn text(&mut self, x: f32, gr: f32, fett: bool, text: &str) {
@@ -310,8 +314,8 @@ fn summen(b: &mut Blatt, s: &Stammdaten, r: &Rechnung) {
 }
 
 pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String> {
-    let face = |d| rustybuzz::Face::from_slice(d, 0).ok_or("Schrift defekt");
-    let mut b = Blatt { fonts: [face(NORMAL)?, face(FETT)?], seiten: vec![vec![]], y: 60.0 };
+    let font = |d: &'static [u8]| harfrust::Font::new(d, 0).ok_or("Schrift defekt");
+    let mut b = Blatt { fonts: [font(NORMAL)?, font(FETT)?], seiten: vec![vec![]], y: 60.0 };
     kopf(&mut b, s, e, r);
     if let Some(z) = r.zeit {
         zeitaufstellung(&mut b, e, z)?;
