@@ -3,7 +3,7 @@ use crate::rechnung::{
     leitweg_ok, maengel, mail_ok, minuten, naechste_nummer, schreibgebuehr, telefon_ok, zahl, zeit_text,
 };
 use crate::update::PROGRAMM;
-use crate::{dateiname, schreiben, speichern};
+use crate::{dateiname, speichern};
 use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Stroke, vec2};
 use rust_bausteine::look::{Pal, bold, button, danger_button, icon, icon_button, main_button, pal, step};
@@ -221,7 +221,7 @@ fn liste_starten(ordner: &Path) -> Vec<Eintrag> {
     let (liste, geaendert) = liste_laden(ordner, &eingaben_ordner(), alt);
     if geaendert && let Ok(t) = serde_json::to_vec(&(PROGRAMM.version, &liste)) {
         // Klappt das nicht, liest der nächste Start eben wieder alles.
-        let _ = schreiben(&merker, &t);
+        let _ = settings::write(&merker, &t);
     }
     liste
 }
