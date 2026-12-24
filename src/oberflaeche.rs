@@ -2480,10 +2480,26 @@ fn app_laden(ctx: &egui::Context, bild: Option<PathBuf>) -> App {
     app
 }
 
+/// Gibt der Titelleiste die Farben des Programms, bevor das Fenster zu sehen ist. Danach bleibt sie in Windows
+/// manchmal halb dunkel.
+fn titelleiste(cc: &eframe::CreationContext<'_>) {
+    use winit::window::Theme;
+    let farben = match cc.egui_ctx.options(|o| o.theme_preference) {
+        egui::ThemePreference::Dark => Some(Theme::Dark),
+        egui::ThemePreference::Light => Some(Theme::Light),
+        egui::ThemePreference::System => None,
+    };
+    if let Some(fenster) = cc.winit_window() {
+        fenster.set_theme(farben);
+    }
+}
+
 pub fn starten(bild: Option<PathBuf>) -> eframe::Result {
     let mut app: Option<eframe::AppCreator> = Some(Box::new(|cc| {
         aussehen(&cc.egui_ctx);
-        Ok(Box::new(app_laden(&cc.egui_ctx, bild)))
+        let app = app_laden(&cc.egui_ctx, bild);
+        titelleiste(cc);
+        Ok(Box::new(app))
     }));
     let mut oeffnen = |renderer| {
         let optionen = eframe::NativeOptions {
