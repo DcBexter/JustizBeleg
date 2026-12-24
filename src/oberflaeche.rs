@@ -7,6 +7,7 @@ use crate::{dateiname, schreiben, speichern};
 use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Stroke, vec2};
 use rust_bausteine::look::{Pal, bold, button, danger_button, icon, icon_button, main_button, pal, step};
+use rust_bausteine::settings::{self, Problem};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -236,24 +237,18 @@ fn laden(p: &Path) -> (Stammdaten, Option<String>) {
             .to_string(),
         ..Default::default()
     };
-    let Ok(text) = std::fs::read(p) else { return (neu(), None) };
-    match serde_json::from_slice(&text) {
-        Ok(s) => (s, None),
-        Err(_) => {
-            // Nicht beim nächsten Speichern überschreiben.
-            let kopie = p.with_extension("defekt.json");
-            let _ = std::fs::rename(p, &kopie);
-            (
-                neu(),
-                Some(format!("Die gespeicherten Daten waren nicht lesbar und liegen jetzt in {}.", kopie.display())),
-            )
+    match settings::load(p) {
+        Ok(s) => (s.unwrap_or_else(neu), None),
+        Err(Problem::Damaged { kept }) => {
+            (neu(), Some(format!("Die gespeicherten Daten waren nicht lesbar und liegen jetzt in {}.", kept.display())))
         }
+        Err(Problem::Unreadable(f)) => (
+            neu(),
+            Some(format!(
+                "Die gespeicherten Daten lassen sich gerade nicht öffnen und bleiben unverändert. Bitte das Programm schließen und neu starten.\n\n{f}"
+            )),
+        ),
     }
-}
-
-fn sichern(p: &Path, s: &impl serde::Serialize) -> std::io::Result<()> {
-    std::fs::create_dir_all(p.parent().unwrap_or(Path::new(".")))?;
-    schreiben(p, &serde_json::to_vec_pretty(s)?)
 }
 
 /// Fortlaufend nach der letzten Rechnung, ohne eine schon vergebene Nummer zu wiederholen.
@@ -1243,7 +1238,7 @@ impl App {
 
     fn daten_sichern(&mut self) {
         self.s.ohne_update_suche = self.s.update.off;
-        if let Err(f) = sichern(&datei(), &self.s) {
+        if let Err(f) = settings::save(&datei(), &self.s) {
             self.fehler(
                 "Speichern hat nicht geklappt",
                 format!("Die eigenen Angaben konnten nicht gespeichert werden: {f}"),
@@ -1370,7 +1365,7 @@ impl App {
                     self.s.letzte_nummer = self.e.nummer.trim().into();
                 }
                 let e = self.e.clone();
-                let gesichert = sichern(&eingabe_datei(&dateiname(&e.nummer)), &e);
+                let gesichert = settings::save(&eingabe_datei(&dateiname(&e.nummer)), &e);
                 self.ausfuehren(Danach::Neu(Gericht::default()));
                 self.gehe_zu(Seite::Liste);
                 // Die neue Rechnung soll zu sehen sein, auch mit einem Datum aus dem Vorjahr.
@@ -1396,7 +1391,7 @@ impl App {
                 // Die neue Version liest beides beim Start.
                 if self.e == self.stand {
                     let _ = std::fs::remove_file(entwurf_datei());
-                } else if let Err(f) = sichern(&entwurf_datei(), &(&self.e, &self.vorhanden)) {
+                } else if let Err(f) = settings::save(&entwurf_datei(), &(&self.e, &self.vorhanden)) {
                     return self.fehler("Update nicht installiert", format!("Die angefangene Rechnung ließ sich nicht zwischenspeichern. Bitte vorher fertigstellen. ({f})"));
                 }
                 self.daten_sichern();
@@ -2517,6 +2512,23 @@ pub fn starten(bild: Option<PathBuf>) -> eframe::Result {
 mod tests {
     use super::*;
     use crate::rechnung::beispiel;
+
+    #[test]
+    fn beschaedigte_angaben_bleiben_erhalten() {
+        let ordner = std::env::temp_dir().join(format!("justizbeleg-laden-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ordner);
+        std::fs::create_dir_all(&ordner).unwrap();
+        let datei = ordner.join("daten.json");
+        assert!(laden(&datei).1.is_none());
+        settings::save(&datei, &Stammdaten { name: "Erika Muster".into(), ..Default::default() }).unwrap();
+        let (s, warnung) = laden(&datei);
+        assert_eq!((s.name.as_str(), warnung), ("Erika Muster", None));
+        std::fs::write(&datei, "{ kaputt").unwrap();
+        let (s, warnung) = laden(&datei);
+        assert!(s.name.is_empty() && warnung.unwrap().contains("daten.damaged.json"));
+        assert_eq!(std::fs::read_to_string(ordner.join("daten.damaged.json")).unwrap(), "{ kaputt");
+        let _ = std::fs::remove_dir_all(&ordner);
+    }
 
     #[test]
     fn suche_in_der_liste() {
