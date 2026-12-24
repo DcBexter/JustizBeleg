@@ -1945,7 +1945,6 @@ impl eframe::App for App {
     }
 }
 
-/// Pixelgrafik auf einem Raster von 32 × 32. In der Oberfläche nur in Vielfachen von 32 zeigen, sonst werden die Pixel ungleich groß.
 fn symbolbild() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../assets/symbol.png")).unwrap_or_default()
 }
