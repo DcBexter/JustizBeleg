@@ -5,7 +5,7 @@ $daten = "$env:APPDATA\JustizBeleg"
 if ($step -eq 'installiert') {
   $null = New-Item "$daten\rechnungen\probe.json" -Force -Value '{}'
 } else {
-  if (!(Test-Path "$daten\rechnungen\probe.json")) { throw 'Die eigenen Daten sind weg' }
+  if (-not (Test-Path "$daten\rechnungen\probe.json")) { throw 'Die eigenen Daten sind weg' }
   $fremd = Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -File -Filter '*justizbeleg*' -ErrorAction Ignore
   if ($fremd) { throw "Außerhalb von ${daten}: $fremd" }
 }

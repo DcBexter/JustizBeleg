@@ -16,14 +16,6 @@ fn dateiname(nummer: &str) -> String {
     format!("Rechnung_{nr}")
 }
 
-/// Schreibt über eine Zwischendatei, damit bei einem Fehler nie eine halbe Datei übrig bleibt.
-fn schreiben(p: &Path, inhalt: &[u8]) -> std::io::Result<()> {
-    let mut tmp = p.as_os_str().to_owned();
-    tmp.push(".tmp");
-    std::fs::write(&tmp, inhalt)?;
-    std::fs::rename(&tmp, p).inspect_err(|_| _ = std::fs::remove_file(&tmp))
-}
-
 /// Schreibt das PDF und, mit Leitweg-ID, das XML. Überschreibt nur, wenn `ersetzen` gesetzt ist.
 fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> Result<Vec<PathBuf>, String> {
     let m = maengel(s, e);
@@ -46,7 +38,7 @@ fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> Resu
         ));
     }
     for (p, inhalt) in &dateien {
-        schreiben(p, inhalt)
+        rust_bausteine::settings::write(p, inhalt)
             .map_err(|f| format!("{} lässt sich nicht speichern. Ist die Datei noch geöffnet? ({f})", p.display()))?;
     }
     if ersetzen && !ist_xrechnung(e) && xml_datei.exists() {
