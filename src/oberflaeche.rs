@@ -261,6 +261,25 @@ fn freie_nummer(s: &Stammdaten) -> String {
     nummer
 }
 
+/// Öffnet eine Datei oder einen Ordner mit dem Standardprogramm.
+#[cfg(windows)]
+fn oeffnen_befehl(p: &Path) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    // Mit vollem Pfad: Sonst startet Windows zuerst eine explorer.exe, die neben diesem Programm liegt.
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let mut befehl = std::process::Command::new(Path::new(&windows).join("explorer.exe"));
+    // Ohne Anführungszeichen trennt der Explorer den Pfad an jedem Komma.
+    befehl.raw_arg(format!("\"{}\"", p.display()));
+    befehl
+}
+
+#[cfg(not(windows))]
+fn oeffnen_befehl(p: &Path) -> std::process::Command {
+    let mut befehl = std::process::Command::new("xdg-open");
+    befehl.arg(p);
+    befehl
+}
+
 fn leere_eingabe(s: &Stammdaten) -> Eingabe {
     Eingabe {
         jveg: !s.ohne_jveg,
@@ -1278,11 +1297,9 @@ impl App {
         self.stand = leer;
     }
 
-    /// Öffnet Datei oder Ordner mit dem Standardprogramm.
     fn oeffnen(&mut self, p: &Path) {
-        let programm = if cfg!(windows) { "explorer" } else { "xdg-open" };
         let ergebnis = if p.exists() {
-            std::process::Command::new(programm).arg(p).spawn().map(|_| ()).map_err(|f| f.to_string())
+            oeffnen_befehl(p).spawn().map(|_| ()).map_err(|f| f.to_string())
         } else {
             Err("nicht mehr vorhanden".into())
         };
@@ -2528,6 +2545,16 @@ mod tests {
         assert!(s.name.is_empty() && warnung.unwrap().contains("daten.damaged.json"));
         assert_eq!(std::fs::read_to_string(ordner.join("daten.damaged.json")).unwrap(), "{ kaputt");
         let _ = std::fs::remove_dir_all(&ordner);
+    }
+
+    /// Eine fremde explorer.exe im Download-Ordner darf nicht starten, ein Komma den Pfad nicht teilen.
+    #[cfg(windows)]
+    #[test]
+    fn explorer_kommt_aus_windows() {
+        let befehl = oeffnen_befehl(Path::new(r"C:\Meier, Klaus\Rechnungen,alt"));
+        let programm = Path::new(befehl.get_program());
+        assert!(programm.is_absolute() && programm.exists());
+        assert!(format!("{befehl:?}").ends_with(r#""C:\Meier, Klaus\Rechnungen,alt""#));
     }
 
     #[test]
