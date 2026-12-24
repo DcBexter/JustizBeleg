@@ -11,8 +11,6 @@
 <p align="center"><b><a href="https://www.ferd-net.de/standards/zugferd">ZUGFeRD</a> und <a href="https://xeinkauf.de/xrechnung/">XRechnung</a> einfach erstellen, inklusive Abrechnung nach <a href="https://www.gesetze-im-internet.de/jveg/">JVEG</a></b><br>
 Für Windows und Linux, kostenlos und ohne Anmeldung</p>
 
-<p align="center"><img src="packaging/bildschirm.png" alt="Eine Rechnung schreiben: Empfänger, Angaben zur Rechnung und Tätigkeiten" width="800"></p>
-
 Schreibt [E-Rechnungen](https://e-rechnung-bund.de/e-rechnung/) für Sachverständige, Dolmetscher und alle anderen, die nach Zeit abrechnen.
 
 ## Herunterladen
@@ -45,6 +43,15 @@ Zum Nachlesen: [§ 8](https://www.gesetze-im-internet.de/jveg/__8.html) Rundung,
 - **Datenschutz:** Alle Angaben und Rechnungen bleiben auf dem eigenen Computer. Ins Internet geht das Programm nur, um bei GitHub nach Updates zu suchen. Das lässt sich unter **Über** abschalten.
 - **Entfernen:** in Windows unter **Einstellungen → Apps**, in Ubuntu und Debian mit `sudo apt remove justizbeleg`, in Fedora mit `sudo dnf remove justizbeleg`, in openSUSE mit `sudo zypper remove justizbeleg`, sonst die Programmdatei löschen. Die eigenen Angaben bleiben erhalten, sie liegen alle in einem Ordner: `%APPDATA%\JustizBeleg`, unter Linux in `~/.config/JustizBeleg`.
 - Privates Projekt, kein Angebot der Justiz und kein Ersatz für eine Steuerberatung.
+
+## Einblicke
+
+<table>
+<tr>
+<td width="50%" align="center"><img src="packaging/bildschirm.png" alt="Meine Rechnungen: Summen für 2026 und Balken nach Monaten und Empfängern"><br><b>Statistik</b><br>Auf einen Blick sehen, wie viel in welchem Monat und für wen abgerechnet wurde.</td>
+<td width="50%" align="center"><img src="packaging/bildschirm-pdf.png" alt="Ausschnitt einer fertigen Rechnung mit Zeitaufwand, Honorar, Fahrtkosten und Umsatzsteuer"><br><b>Fertige Rechnung</b><br>Ein sauberes PDF zum Verschicken, das die E-Rechnung schon enthält.</td>
+</tr>
+</table>
 
 ---
 
