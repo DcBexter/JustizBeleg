@@ -11,7 +11,7 @@ chrono = "0.4.46"
 dirs = "7"
 eframe = "0.38.1"
 image = { version = "0.25", default-features = false, features = ["png"] }
-rust-bausteine = { git = "https://github.com/DcBexter/rust-bausteine", tag = "v0.3.1", features = ["look", "update"] }
+rust-bausteine = { git = "https://github.com/DcBexter/rust-bausteine", tag = "v0.4.2", features = ["look", "update"] }
 # Eigene XMP-Felder (für ZUGFeRD Pflicht) sind erst nach 0.8.2 dazugekommen.
 krilla = { git = "https://github.com/LaurenzV/krilla", rev = "8b288fdbc79a672290dbe133789a09bb86d6a87e" }
 rfd = "0.18.0"
