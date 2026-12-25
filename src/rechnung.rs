@@ -1102,13 +1102,6 @@ mod tests {
     }
 
     #[test]
-    fn letzter_termin_muss_beantwortet_sein() {
-        let (s, mut e) = beispiel();
-        e.schluss = None;
-        assert_eq!(maengel(&s, &e).len(), 1);
-    }
-
-    #[test]
     fn fahrt_je_verkehrsmittel() {
         let (_, mut e) = beispiel();
         let bahn = Auslage { preis: "27,80".into(), ..Auslage::neu(Fahrt::Oeffentlich) };
@@ -1314,14 +1307,81 @@ mod tests {
     }
 
     #[test]
-    fn pruefziffern_und_pflichtfelder() {
-        let (mut s, mut e) = beispiel();
+    fn halber_cent_wird_kaufmaennisch_gerundet() {
+        // Jeder Betrag liegt genau auf der Hälfte. Zur geraden Ziffer gerundet, wäre jeder einen Cent kleiner.
+        let e = Eingabe {
+            datum: "20.01.2027".into(),
+            stundensatz: "0,30".into(),
+            termine: vec![Termin { datum: "20.01.2027".into(), text: "Termin".into(), arbeit: "0:01".into() }],
+            auslagen: vec![
+                Auslage { km: "0,5".into(), preis_km: "0,25".into(), ..Auslage::neu(Fahrt::Pkw) },
+                Auslage { text: "Porto".into(), preis: "1,50".into(), enthalten: 0, ust: 7, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let r = berechne(&e).unwrap();
+        let netto: Vec<_> = r.positionen.iter().map(|p| p.netto).collect();
+        // 0,005 und 0,125, dazu 7 % aus 1,50 = 0,105
+        assert_eq!((netto, r.steuern[1].betrag), (vec![dez("0.01"), dez("0.13"), dez("1.50")], dez("0.11")));
+    }
+
+    #[test]
+    fn maengel_nennen_die_ursache() {
+        let (s, e) = beispiel();
         assert_eq!(maengel(&s, &e), Vec::<String>::new());
-        s.iban = "DE03 1203 0000 0000 2020 51".into();
-        e.gericht.leitweg_id = "04011000-1234512345-07".into();
-        e.aktenzeichen.clear();
-        assert_eq!(maengel(&s, &e).len(), 3);
+        type Aenderung = fn(&mut Stammdaten, &mut Eingabe);
+        let faelle: [(Aenderung, &str); 17] = [
+            (|s, _| s.name.clear(), "Meine Daten: Name fehlt"),
+            (|s, _| s.telefon.clear(), "Meine Daten: Telefon fehlt"),
+            (|s, _| s.email = " ".into(), "Meine Daten: E-Mail fehlt"),
+            (|s, _| s.iban.clear(), "Meine Daten: IBAN fehlt"),
+            (|_, e| e.nummer.clear(), "Rechnungsnummer fehlt"),
+            (|_, e| e.gericht.ort.clear(), "Bitte einen Empfänger mit vollständiger Anschrift auswählen"),
+            (|_, e| e.art_waehlen(&ARTEN[0]), "Einleitungstext: Es fehlt noch, über wen das Gutachten geht"),
+            (|_, e| e.schluss = None, "Bitte auswählen, ob es der letzte Termin in dieser Sache ist"),
+            (|_, e| e.aktenzeichen.clear(), "Aktenzeichen fehlt"),
+            (|s, _| s.steuernummer.clear(), "Meine Daten: Steuernummer oder USt-IdNr. fehlt"),
+            (|s, _| s.ust_id = "123456788".into(), "Meine Daten: Die USt-IdNr. ist ungültig (Beispiel: DE123456789)"),
+            (|s, _| s.iban = "DE03 1203 0000 0000 2020 51".into(), "Meine Daten: Die IBAN enthält einen Tippfehler"),
+            (|s, _| s.email = "erika@example".into(), "Meine Daten: Die E-Mail-Adresse ist ungültig"),
+            (|s, _| s.telefon = "12".into(), "Meine Daten: Die Telefonnummer ist ungültig"),
+            (|s, _| s.zahlungsziel = "1 Monat".into(), "Meine Daten: Zahlungsziel bitte als ganze Tage eingeben"),
+            (|s, _| s.zahlungsziel.clear(), "Meine Daten: Zahlungsziel bitte als ganze Tage eingeben"),
+            (
+                |_, e| e.gericht.leitweg_id = "04011000-1234512345-07".into(),
+                "Empfänger: Die Leitweg-ID enthält einen Tippfehler (Prüfziffer stimmt nicht)",
+            ),
+        ];
+        for (aendern, mangel) in faelle {
+            let (mut s, mut e) = (s.clone(), e.clone());
+            aendern(&mut s, &mut e);
+            assert_eq!(maengel(&s, &e), [mangel]);
+        }
         assert!(!iban_ok("ÄÖÜ") && !iban_ok("DE"));
+    }
+
+    #[test]
+    fn mail_telefon_und_faelligkeit() {
+        for (mail, ok) in [
+            (" erika@example.org ", true),
+            ("erika@post.example.org", true),
+            ("erika", false),
+            ("@example.org", false),
+            ("erika@example", false),
+            ("erika@a@example.org", false),
+            ("erika muster@example.org", false),
+        ] {
+            assert_eq!(mail_ok(mail), ok, "{mail}");
+        }
+        for (telefon, ok) in [("110", true), ("+49 30 1234567", true), ("0-1", false), ("keins", false)] {
+            assert_eq!(telefon_ok(telefon), ok, "{telefon}");
+        }
+        let (mut s, e) = beispiel();
+        let r = berechne(&e).unwrap();
+        for (ziel, tag) in [("30", "19.02.2027"), (" 14 ", "03.02.2027"), ("0", "20.01.2027")] {
+            s.zahlungsziel = ziel.into();
+            assert_eq!(datum_text(faellig(&s, &r)), tag, "{ziel}");
+        }
     }
 
     #[test]
