@@ -2519,7 +2519,11 @@ impl eframe::App for App {
             egui::Panel::top("menueband").frame(leiste(pal(ui).card)).show(ui, |ui| {
                 egui::ScrollArea::horizontal().show(ui, |ui| {
                     if eng(&ctx) {
-                        menu_bar(ui, |ui| self.menueband(ui));
+                        menu_bar(ui, |ui| {
+                            // Ohne Rahmen ist der Fokus in der Leiste kaum zu sehen.
+                            ui.visuals_mut().widgets.active.bg_stroke = Stroke::new(2.0, pal(ui).accent);
+                            self.menueband(ui);
+                        });
                     } else {
                         ui.horizontal_top(|ui| self.menueband(ui));
                     }
