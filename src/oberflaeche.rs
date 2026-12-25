@@ -39,6 +39,8 @@ enum Dialog {
     Verwerfen(Danach),
     /// Platz in der Liste (`None` = neu), Eingaben, Fehler
     Empfaenger(Option<usize>, Gericht, Vec<String>),
+    /// Rückfrage zu den Eingaben im Empfänger-Dialog. `true`: Danach soll sich das Programm schließen.
+    EmpfaengerVerwerfen(Option<usize>, Gericht, bool),
     Loeschen(usize),
     Hilfe,
 }
@@ -1858,6 +1860,9 @@ impl App {
             Dialog::Verwerfen(ziel) => self.dialog_verwerfen(ui, ziel, neu),
             Dialog::Loeschen(i) => self.dialog_loeschen(ui, *i, neu),
             Dialog::Empfaenger(platz, g, fehler) => self.dialog_empfaenger(ui, *platz, g, fehler, neu),
+            Dialog::EmpfaengerVerwerfen(platz, g, schliessen) => {
+                self.dialog_empfaenger_verwerfen(ui, *platz, g, *schliessen, neu)
+            }
             Dialog::Hilfe => Self::dialog_hilfe(ui, neu),
         }
     }
@@ -2050,6 +2055,40 @@ impl App {
         offen
     }
 
+    /// Steht im Empfänger-Dialog etwas, das noch nirgends gespeichert ist?
+    fn empfaenger_geaendert(&self, platz: Option<usize>, g: &Gericht) -> bool {
+        match platz {
+            Some(i) => self.s.gerichte.get(i) != Some(g),
+            None => *g != Gericht::default() && *g != self.e.gericht,
+        }
+    }
+
+    fn dialog_empfaenger_verwerfen(
+        &mut self,
+        ui: &mut egui::Ui,
+        platz: Option<usize>,
+        g: &Gericht,
+        schliessen: bool,
+        neu: bool,
+    ) -> bool {
+        let mut offen = true;
+        dialog_kopf(ui, icon::WARNING_CIRCLE, |p| p.danger, "Der Empfänger ist noch nicht gespeichert");
+        ui.label("Sollen die Eingaben verworfen werden?");
+        rust_bausteine::look::buttons(ui, |ui| {
+            if haupt(ui, "Weiter bearbeiten", neu) {
+                offen = false;
+                self.zeige(Dialog::Empfaenger(platz, g.clone(), vec![]));
+            }
+            if button(ui, "Verwerfen").clicked() {
+                offen = false;
+                if schliessen {
+                    self.wechseln(Danach::Schliessen);
+                }
+            }
+        });
+        offen
+    }
+
     fn dialog_hilfe(ui: &mut egui::Ui, neu: bool) -> bool {
         let mut offen = true;
         dialog_kopf(ui, icon::QUESTION, |p| p.accent, "So geht’s");
@@ -2110,8 +2149,16 @@ impl App {
         self.dialog_neu |= neu && ctx.will_discard();
         // Nur Esc schließt, ein Klick daneben nicht: Sonst gingen Eingaben aus Versehen verloren.
         let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        if r.inner && !esc && self.dialog.is_none() {
-            self.dialog = Some(d);
+        if self.dialog.is_some() || !r.inner {
+            return;
+        }
+        match d {
+            Dialog::Empfaenger(platz, g, _) if esc && self.empfaenger_geaendert(platz, &g) => {
+                self.zeige(Dialog::EmpfaengerVerwerfen(platz, g, false));
+            }
+            Dialog::EmpfaengerVerwerfen(platz, g, _) if esc => self.zeige(Dialog::Empfaenger(platz, g, vec![])),
+            _ if esc => {}
+            _ => self.dialog = Some(d),
         }
     }
 
@@ -2127,16 +2174,21 @@ impl App {
         }
     }
 
-    /// Fragt nach, bevor eine angefangene Rechnung verloren geht.
+    /// Fragt nach, bevor ein angefangener Empfänger oder eine angefangene Rechnung verloren geht.
     fn schliessen_abfangen(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested())
-            && !self.schliessen
-            && !self.update.replaced()
-            && self.e != self.stand
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.zeige(Dialog::Verwerfen(Danach::Schliessen));
+        if !ctx.input(|i| i.viewport().close_requested()) || self.schliessen || self.update.replaced() {
+            return;
         }
+        let frage = match &self.dialog {
+            Some(Dialog::Empfaenger(platz, g, _)) if self.empfaenger_geaendert(*platz, g) => {
+                Dialog::EmpfaengerVerwerfen(*platz, g.clone(), true)
+            }
+            Some(Dialog::EmpfaengerVerwerfen(platz, g, _)) => Dialog::EmpfaengerVerwerfen(*platz, g.clone(), true),
+            _ if self.e != self.stand => Dialog::Verwerfen(Danach::Schliessen),
+            _ => return,
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        self.zeige(frage);
     }
 
     /// Die Seite im Bildlaufbereich.
@@ -2712,5 +2764,51 @@ mod tests {
         tippen(vec![taste(Key::Backspace); 6]);
         tippen(vec![taste(Key::ArrowLeft)]);
         assert_eq!(tippen(text("Max")), ("Max".into(), format!("Über Max{nach}")));
+    }
+
+    /// Zeichnet ein Bild, die Uhr läuft dabei 1/30 Sekunde weiter.
+    fn zeichne(ctx: &egui::Context, app: &mut App, groesse: egui::Vec2, ein: egui::RawInput) -> egui::FullOutput {
+        let ein = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Default::default(), groesse)),
+            time: Some(ctx.input(|i| i.time) + 1.0 / 30.0),
+            ..ein
+        };
+        let mut aus = ctx.run_ui(ein, |ui| eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest()));
+        aus.textures_delta.clear();
+        aus
+    }
+
+    fn taste(key: egui::Key) -> egui::RawInput {
+        let modifiers = egui::Modifiers::NONE;
+        let druck = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        egui::RawInput { events: vec![druck], ..Default::default() }
+    }
+
+    #[test]
+    fn angefangener_empfaenger_nur_nach_rueckfrage_weg() {
+        let ctx = egui::Context::default();
+        let g = Gericht { name: "Landgericht Neu".into(), ..Default::default() };
+        let offen = |g: &Gericht| {
+            let mut app = app_neu(&ctx, Stammdaten::default(), vec![]);
+            app.zeige(Dialog::Empfaenger(None, g.clone(), vec![]));
+            app
+        };
+        let schritt = |app: &mut App, ein| zeichne(&ctx, app, vec2(1600.0, 900.0), ein);
+        // Esc fragt nach, noch einmal Esc führt zurück zu den Eingaben.
+        let mut app = offen(&g);
+        schritt(&mut app, taste(egui::Key::Escape));
+        assert!(matches!(&app.dialog, Some(Dialog::EmpfaengerVerwerfen(None, x, false)) if *x == g));
+        schritt(&mut app, taste(egui::Key::Escape));
+        assert!(matches!(&app.dialog, Some(Dialog::Empfaenger(None, x, _)) if *x == g));
+        // Das Fenster schließt sich noch nicht.
+        let mut zu = egui::RawInput::default();
+        zu.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+        let befehle = &schritt(&mut app, zu).viewport_output[&egui::ViewportId::ROOT].commands;
+        assert!(befehle.contains(&egui::ViewportCommand::CancelClose));
+        assert!(matches!(app.dialog, Some(Dialog::EmpfaengerVerwerfen(_, _, true))));
+        // Ohne Eingaben gibt es nichts zu fragen.
+        let mut app = offen(&Gericht::default());
+        schritt(&mut app, taste(egui::Key::Escape));
+        assert!(app.dialog.is_none());
     }
 }
