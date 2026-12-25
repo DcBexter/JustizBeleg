@@ -1385,7 +1385,7 @@ impl App {
             let daten = !maengel_daten(&self.s).is_empty();
             return self.zeige(Dialog::Hinweis("Es fehlt noch etwas".into(), m, daten));
         }
-        if self.vorhanden.is_some() || ablage::nur_eingaben_vorhanden(&self.s, &self.e.nummer) {
+        if self.vorhanden.is_some() || ablage::nur_reste_vorhanden(&self.s, &self.e.nummer) {
             self.zeige(Dialog::Ersetzen)
         } else {
             self.schreibe_rechnung()
@@ -2207,7 +2207,7 @@ impl App {
         let folge = if self.vorhanden.is_some() {
             "Die bisherige Fassung wird überschrieben."
         } else {
-            "Unter dieser Nummer gibt es schon eine Rechnung, ihr PDF ist gelöscht oder liegt in einem anderen Ordner. Ihre gespeicherten Eingaben werden überschrieben."
+            "Unter dieser Nummer gibt es schon eine Rechnung, ihr PDF ist gelöscht oder liegt in einem anderen Ordner. Ihre gespeicherten Eingaben und ein übriges XML im Rechnungsordner werden ersetzt."
         };
         ui.label(format!("{folge} Das ist nur in Ordnung, solange die Rechnung noch nicht verschickt ist."));
         rust_bausteine::look::buttons(ui, |ui| {
@@ -2989,6 +2989,34 @@ mod tests {
         assert_eq!(freie_nummer(&app.s), "A-202");
         app.schreibe_rechnung();
         assert_eq!(gespeichert(), "zwei");
+        std::fs::remove_dir_all(&ordner).unwrap();
+    }
+
+    #[test]
+    fn uebriges_xml_nur_nach_rueckfrage_ersetzt() {
+        let ordner = std::env::temp_dir().join(format!("justizbeleg-xml-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ordner);
+        std::fs::create_dir(&ordner).unwrap();
+        let ctx = egui::Context::default();
+        let (s, mit_xml) = beispiel();
+        let s = Stammdaten { ordner: ordner.display().to_string(), letzte_nummer: "A-300".into(), ..s };
+        let mut ohne_xml = mit_xml.clone();
+        ohne_xml.gericht.leitweg_id.clear();
+        for (nummer, naechste, e) in [("A-301", "A-302", mit_xml), ("A-302", "A-303", ohne_xml)] {
+            let xml = ordner.join(format!("Rechnung_{nummer}.xml"));
+            std::fs::write(&xml, "alt").unwrap();
+            assert_eq!(freie_nummer(&s), naechste);
+            let mut app = app_neu(&ctx, s.clone(), vec![]);
+            app.e = Eingabe { nummer: nummer.into(), ..e };
+            app.erstellen(&ctx);
+            assert!(matches!(app.dialog, Some(Dialog::Ersetzen)) && std::fs::read(&xml).unwrap() == b"alt");
+            app.dialog = None;
+            app.schreibe_rechnung();
+            // Neben dem neuen PDF liegt das XML dieser Rechnung oder keins.
+            let Some(Dialog::Fertig(_, dateien)) = &app.dialog else { panic!("{nummer} nicht gespeichert") };
+            assert_eq!([dateien.contains(&xml), xml.exists()], [nummer == "A-301"; 2]);
+            assert!(std::fs::read(&xml).map_or(true, |x| x != b"alt"));
+        }
         std::fs::remove_dir_all(&ordner).unwrap();
     }
 

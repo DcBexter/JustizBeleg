@@ -277,20 +277,24 @@ fn nicht_lesbar(was: &str, problem: Problem) -> String {
 pub fn freie_nummer(s: &Stammdaten) -> String {
     let jahr = chrono::Local::now().year();
     let mut nummer = naechste_nummer(&s.letzte_nummer, jahr);
-    while pdf_vorhanden(s, &nummer) || eingabe_datei(&dateiname(&nummer)).exists() {
+    while pdf_vorhanden(s, &nummer) || nur_reste_vorhanden(s, &nummer) {
         nummer = naechste_nummer(&nummer, jahr);
     }
     nummer
 }
 
 fn pdf_vorhanden(s: &Stammdaten, nummer: &str) -> bool {
-    Path::new(s.ordner.trim()).join(format!("{}.pdf", dateiname(nummer))).exists()
+    im_ordner(s, nummer, "pdf").exists()
 }
 
-/// Es gibt Eingaben zu dieser Nummer, aber kein PDF im Rechnungsordner: Es liegt in einem anderen oder ist gelöscht.
-/// Eine neue Rechnung mit dieser Nummer überschreibt die Eingaben.
-pub fn nur_eingaben_vorhanden(s: &Stammdaten, nummer: &str) -> bool {
-    !pdf_vorhanden(s, nummer) && eingabe_datei(&dateiname(nummer)).exists()
+fn im_ordner(s: &Stammdaten, nummer: &str, endung: &str) -> PathBuf {
+    Path::new(s.ordner.trim()).join(format!("{}.{endung}", dateiname(nummer)))
+}
+
+/// Es gibt Eingaben oder ein XML zu dieser Nummer, aber kein PDF im Rechnungsordner: Es liegt in einem anderen oder
+/// ist gelöscht. Eine neue Rechnung mit dieser Nummer ersetzt beides.
+pub fn nur_reste_vorhanden(s: &Stammdaten, nummer: &str) -> bool {
+    !pdf_vorhanden(s, nummer) && (eingabe_datei(&dateiname(nummer)).exists() || im_ordner(s, nummer, "xml").exists())
 }
 
 /// Dateiname ohne Endung, z. B. `Rechnung_2027-001`.
@@ -299,7 +303,8 @@ fn dateiname(nummer: &str) -> String {
     format!("Rechnung_{nr}")
 }
 
-/// Schreibt das PDF und, mit Leitweg-ID, das XML. Überschreibt nur, wenn `ersetzen` gesetzt ist.
+/// Schreibt das PDF und, mit Leitweg-ID, das XML. Ein PDF überschreibt es nur, wenn `ersetzen` gesetzt ist.
+/// Ein XML ohne PDF ist ein Rest und wird immer ersetzt. Vorher fragen: [`nur_reste_vorhanden`]
 pub fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> Result<Vec<PathBuf>, String> {
     let m = maengel(s, e);
     if !m.is_empty() {
@@ -314,10 +319,10 @@ pub fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> 
         .map_err(|f| format!("Der Ordner {} lässt sich nicht anlegen. {}", ordner.display(), grund(f)))?;
     let mut dateien = vec![pdf.clone()];
     dateien.extend(xml_inhalt.is_some().then(|| xml_datei.clone()));
-    if !ersetzen && let Some(p) = dateien.iter().find(|p| p.exists()) {
+    if !ersetzen && pdf.exists() {
         return Err(format!(
             "{} gibt es schon. Bitte eine neue Rechnungsnummer wählen oder die Rechnung unter „Meine Rechnungen“ ändern.",
-            p.display()
+            pdf.display()
         ));
     }
     // Das PDF kommt zuletzt: Nie liegt ein neues neben einem alten XML. Klappt es nicht, kommt das bisherige XML zurück.
