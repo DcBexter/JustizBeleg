@@ -1103,7 +1103,8 @@ fn dialog_id(d: &Dialog) -> egui::Id {
     egui::Id::unique(("dialog", std::mem::discriminant(d)))
 }
 
-/// Die wichtigste Schaltfläche eines Dialogs hat den Fokus, die Eingabetaste löst sie aus.
+/// Die wichtigste Schaltfläche eines Dialogs hat den Fokus, die Eingabetaste löst sie aus. Geht dabei etwas verloren,
+/// bekommt ihn die sichere Antwort.
 fn haupt(ui: &mut egui::Ui, text: &str, neu: bool) -> bool {
     let r = main_button(ui, text);
     if neu {
@@ -2073,11 +2074,15 @@ impl App {
         };
         ui.label(format!("{folge} Das ist nur in Ordnung, solange die Rechnung noch nicht verschickt ist."));
         rust_bausteine::look::buttons(ui, |ui| {
-            if haupt(ui, "Ersetzen", neu) {
+            if danger_button(ui, "Ersetzen").clicked() {
                 offen = false;
                 self.schreibe_rechnung();
             }
-            if button(ui, "Abbrechen").clicked() {
+            let abbrechen = button(ui, "Abbrechen");
+            if neu {
+                abbrechen.request_focus();
+            }
+            if abbrechen.clicked() {
                 offen = false;
             }
         });
@@ -2744,13 +2749,34 @@ mod tests {
             ctx.memory(|m| m.focused())
         };
         schritt(vec![]);
-        let ersetzen = schritt(vec![]);
-        let (key, modifiers) = (Key::Enter, Modifiers::NONE);
-        schritt(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+        let abbrechen = schritt(vec![]);
+        let taste =
+            |key, modifiers| vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }];
+        // Der Fokus steht auf „Abbrechen“, davor kommt „Ersetzen“.
+        schritt(taste(Key::Tab, Modifiers::SHIFT));
+        schritt(vec![]);
+        schritt(taste(Key::Enter, Modifiers::NONE));
         schritt(vec![]);
         let ok = schritt(vec![]);
         assert!(matches!(app.dialog, Some(Dialog::Hinweis(..))));
-        assert!(ok.is_some() && ok != ersetzen, "{ersetzen:?} -> {ok:?}");
+        assert!(ok.is_some() && ok != abbrechen, "{abbrechen:?} -> {ok:?}");
+    }
+
+    #[test]
+    fn eingabetaste_ersetzt_keine_rechnung() {
+        let ctx = egui::Context::default();
+        // Ohne Ordner käme nach „Ersetzen“ eine Fehlermeldung.
+        let s =
+            Stammdaten { ordner: concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/x").into(), ..Default::default() };
+        for vorhanden in [None, Some("x.pdf".into())] {
+            let mut app = app_neu(&ctx, s.clone(), vec![]);
+            app.vorhanden = vorhanden;
+            app.zeige(Dialog::Ersetzen);
+            for ein in [Default::default(), Default::default(), taste(egui::Key::Enter)] {
+                zeichne(&ctx, &mut app, vec2(1600.0, 900.0), ein);
+            }
+            assert!(app.dialog.is_none());
+        }
     }
 
     #[test]
