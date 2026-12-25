@@ -1473,7 +1473,7 @@ impl App {
                     self.update.list_versions(&ctx);
                 }
                 if ui.button("Was ist neu?").clicked() {
-                    ctx.open_url(egui::OpenUrl::new_tab(format!("{}/releases", PROGRAMM.repo)));
+                    self.update.whats_new(&ctx);
                 }
             })
         });
