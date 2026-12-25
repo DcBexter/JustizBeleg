@@ -1317,7 +1317,10 @@ impl App {
 
     fn ordner_oeffnen(&mut self) {
         let ordner = PathBuf::from(self.s.ordner.trim());
-        let _ = std::fs::create_dir_all(&ordner);
+        // Vor der ersten Rechnung fehlt er noch. Später wäre ein neuer leerer irreführend.
+        if !ablage::ordner_unerreichbar(&ordner) {
+            let _ = std::fs::create_dir_all(&ordner);
+        }
         self.oeffnen(&ordner);
     }
 
@@ -3017,6 +3020,9 @@ mod tests {
         std::fs::remove_dir_all(&ordner).unwrap();
         app.gehe_zu(Seite::Liste);
         assert!(app.liste.is_empty() && app.ordner_unerreichbar);
+        // „Ordner öffnen“ daneben legt ihn nicht leer neu an, sonst sähen die Rechnungen gelöscht aus.
+        app.ordner_oeffnen();
+        assert!(!ordner.exists() && matches!(app.dialog, Some(Dialog::Hinweis(..))));
         // Ein leerer Ordner ist kein Fehler.
         std::fs::create_dir(&ordner).unwrap();
         app.gehe_zu(Seite::Liste);
