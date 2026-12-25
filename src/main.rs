@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ablage;
 mod oberflaeche;
 mod pdf;
 mod rechnung;
@@ -7,47 +8,10 @@ mod rechnung;
 mod taskleiste;
 mod update;
 
-use rechnung::{Auslage, Eingabe, Fahrt, Stammdaten, beispiel, berechne, ist_xrechnung, maengel, xml};
+use ablage::speichern;
+use rechnung::{Auslage, Fahrt, Stammdaten, beispiel};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-
-/// Dateiname ohne Endung, z. B. `Rechnung_2027-001`.
-fn dateiname(nummer: &str) -> String {
-    let nr: String = nummer.trim().chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
-    format!("Rechnung_{nr}")
-}
-
-/// Schreibt das PDF und, mit Leitweg-ID, das XML. Überschreibt nur, wenn `ersetzen` gesetzt ist.
-fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> Result<Vec<PathBuf>, String> {
-    let m = maengel(s, e);
-    if !m.is_empty() {
-        return Err(m.join("\n"));
-    }
-    let r = berechne(e)?;
-    let name = dateiname(&e.nummer);
-    let xml_datei = ordner.join(format!("{name}.xml"));
-    let mut dateien = vec![(ordner.join(format!("{name}.pdf")), pdf::pdf(s, e, &r)?)];
-    if ist_xrechnung(e) {
-        dateien.push((xml_datei.clone(), xml(s, e, &r).into_bytes()));
-    }
-    std::fs::create_dir_all(ordner)
-        .map_err(|f| format!("Ordner {} lässt sich nicht anlegen: {f}", ordner.display()))?;
-    if !ersetzen && let Some((p, _)) = dateien.iter().find(|(p, _)| p.exists()) {
-        return Err(format!(
-            "{} gibt es schon. Bitte eine neue Rechnungsnummer wählen oder die Rechnung unter „Meine Rechnungen“ ändern.",
-            p.display()
-        ));
-    }
-    for (p, inhalt) in &dateien {
-        rust_bausteine::settings::write(p, inhalt)
-            .map_err(|f| format!("{} lässt sich nicht speichern. Ist die Datei noch geöffnet? ({f})", p.display()))?;
-    }
-    if ersetzen && !ist_xrechnung(e) && xml_datei.exists() {
-        // Sonst läge neben dem neuen PDF noch das XML mit den alten Angaben.
-        std::fs::remove_file(&xml_datei)
-            .map_err(|f| format!("{} ist veraltet, lässt sich aber nicht löschen: {f}", xml_datei.display()))?;
-    }
-    Ok(dateien.into_iter().map(|(p, _)| p).collect())
-}
 
 /// Erzeugt Beispielrechnungen für die Prüfung mit externen Validatoren.
 fn selftest(ordner: &Path) -> Result<(), String> {
@@ -81,21 +45,65 @@ fn selftest(ordner: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if let [_, schalter, ordner] = &args[..]
-        && schalter == "--selftest"
-    {
-        if let Err(f) = selftest(Path::new(ordner)) {
-            eprintln!("{f}");
-            std::process::exit(1);
-        }
-        return;
+const HILFE: &str = "\
+JustizBeleg schreibt E-Rechnungen. Ohne Schalter öffnet sich das Fenster.
+
+  --screenshot DATEI.png   Bild des Fensters speichern
+  --selftest ORDNER        Beispielrechnungen in den Ordner schreiben
+  --version                Version anzeigen
+  --help                   diese Hilfe anzeigen";
+
+/// Ein Programm mit Fenster hat unter Windows keine Konsole. Ohne sie sähe man dort keinen der Texte.
+#[cfg(windows)]
+fn konsole_nutzen() {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        safe fn AttachConsole(prozess: u32) -> i32;
     }
-    let bild = match &args[..] {
-        [_, schalter, datei] if schalter == "--screenshot" => Some(PathBuf::from(datei)),
-        _ => None,
-    };
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    // Bei `> datei` in cmd würde Windows die Umleitung sonst durch die Konsole ersetzen.
+    if std::io::stdout().as_raw_handle().is_null() && std::io::stderr().as_raw_handle().is_null() {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+/// Beendet das Programm mit einem Text. `code` 0 = alles gut, 1 = Fehler, 2 = falscher Aufruf.
+/// Anders als `println!` stürzt es nicht ab, wenn der Aufrufer die Ausgabe schon geschlossen hat.
+fn ende(code: i32, text: &str) -> ! {
+    let _ = if code == 0 { writeln!(std::io::stdout(), "{text}") } else { writeln!(std::io::stderr(), "{text}") };
+    std::process::exit(code)
+}
+
+/// Führt die Schalter aus. Zurück kommt die Datei für `--screenshot`, sonst öffnet sich das normale Fenster.
+fn schalter_ausfuehren() -> Option<PathBuf> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let schalter = args.first()?.to_string_lossy();
+    if !schalter.starts_with('-') {
+        return None;
+    }
+    #[cfg(windows)]
+    konsole_nutzen();
+    match (&*schalter, &args[1..]) {
+        ("--screenshot", [datei]) => Some(datei.into()),
+        ("--selftest", [ordner]) => match selftest(Path::new(ordner)) {
+            Ok(()) => std::process::exit(0),
+            Err(f) => ende(1, &f),
+        },
+        ("--version", []) => ende(0, &format!("{} {}", update::PROGRAMM.name, update::PROGRAMM.version)),
+        ("--help", []) => ende(0, HILFE),
+        ("--screenshot" | "--selftest", []) => {
+            ende(2, &format!("Hinter {schalter} fehlt, wohin gespeichert werden soll.\n\n{HILFE}"))
+        }
+        ("--screenshot" | "--selftest" | "--version" | "--help", _) => {
+            ende(2, &format!("Hinter {schalter} steht zu viel.\n\n{HILFE}"))
+        }
+        _ => ende(2, &format!("Den Schalter {schalter} gibt es nicht.\n\n{HILFE}")),
+    }
+}
+
+fn main() {
+    let bild = schalter_ausfuehren();
     if let Err(f) = oberflaeche::starten(bild) {
         // Unter Windows gibt es keine Konsole, der Fehler bliebe sonst unsichtbar.
         rfd::MessageDialog::new()
@@ -103,29 +111,7 @@ fn main() {
             .set_title("JustizBeleg startet nicht")
             .set_description(f.to_string())
             .show();
-        std::process::exit(1);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ersetzen_nur_ausdruecklich() {
-        let ordner = std::env::temp_dir().join(format!("justizbeleg-test-{}", std::process::id()));
-        let (s, mut e) = beispiel();
-        assert_eq!(speichern(&ordner, &s, &e, false).unwrap().len(), 2);
-        let alt = std::fs::read(ordner.join("Rechnung_2027-001.xml")).unwrap();
-        e.stundensatz = "130,00".into();
-        assert!(speichern(&ordner, &s, &e, false).is_err());
-        assert_eq!(std::fs::read(ordner.join("Rechnung_2027-001.xml")).unwrap(), alt);
-        speichern(&ordner, &s, &e, true).unwrap();
-        assert_ne!(std::fs::read(ordner.join("Rechnung_2027-001.xml")).unwrap(), alt);
-        e.gericht.leitweg_id.clear();
-        speichern(&ordner, &s, &e, true).unwrap();
-        let rest: Vec<_> = std::fs::read_dir(&ordner).unwrap().map(|d| d.unwrap().file_name()).collect();
-        std::fs::remove_dir_all(&ordner).unwrap();
-        assert_eq!(rest, ["Rechnung_2027-001.pdf"]);
+        // Ohne Bildschirm, etwa über SSH, erscheint auch das Meldungsfenster nicht.
+        ende(1, &format!("JustizBeleg startet nicht: {f}"));
     }
 }
