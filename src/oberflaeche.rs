@@ -66,6 +66,9 @@ struct App {
     vorhanden: Option<PathBuf>,
     /// Dieses Fenster hat vor einem Update einen Entwurf abgelegt.
     entwurf: bool,
+    /// Entfernte Zeilen mit ihrem Platz, die letzte lässt sich zurückholen.
+    termine_weg: Vec<(usize, Termin)>,
+    auslagen_weg: Vec<(usize, Auslage)>,
     liste: Vec<Eintrag>,
     /// Die Liste ist nur leer, weil sich der Rechnungsordner nicht öffnen lässt.
     ordner_unerreichbar: bool,
@@ -1066,6 +1069,20 @@ fn auslage_zeile(ui: &mut egui::Ui, i: usize, a: &mut Auslage, textbreite: f32, 
     weg.inner
 }
 
+fn zurueckholen<T>(zeilen: &mut Vec<T>, weg: &mut Vec<(usize, T)>) {
+    if let Some((i, zeile)) = weg.pop() {
+        zeilen.insert(i.min(zeilen.len()), zeile);
+    }
+}
+
+/// `true`, wenn die zuletzt entfernte Zeile zurückkommen soll.
+fn rueckgaengig(ui: &mut egui::Ui, name: &str) -> bool {
+    let geklickt = button(ui, "Rückgängig").clicked();
+    let text = if name.is_empty() { "Zeile entfernt".into() } else { format!("„{name}“ entfernt") };
+    ui.add(egui::Label::new(RichText::new(text).color(grau(ui))).truncate());
+    geklickt
+}
+
 /// Liefert den Titel und was an der Eingabe falsch ist.
 fn betrag_feld<'a>(
     ui: &mut egui::Ui,
@@ -1190,6 +1207,8 @@ impl App {
     fn ausfuehren(&mut self, ziel: Danach) {
         self.stand = leere_eingabe(&self.s);
         self.streng = false;
+        self.termine_weg.clear();
+        self.auslagen_weg.clear();
         let mut status = String::new();
         (self.e, self.vorhanden) = match ziel {
             Danach::Neu(g) => (Eingabe { gericht: g, ..self.stand.clone() }, None),
@@ -1547,13 +1566,18 @@ impl App {
                 });
             }
             if let Some(i) = weg {
-                e.termine.remove(i);
+                self.termine_weg.push((i, e.termine.remove(i)));
             }
             ui.add_space(step::XS);
-            if button(ui, "+ Weitere Tätigkeit").clicked() {
-                let datum = e.termine.last().map_or_else(heute, |t| t.datum.clone());
-                e.termine.push(Termin { datum, ..Default::default() });
-            }
+            ui.horizontal(|ui| {
+                if button(ui, "+ Weitere Tätigkeit").clicked() {
+                    let datum = e.termine.last().map_or_else(heute, |t| t.datum.clone());
+                    e.termine.push(Termin { datum, ..Default::default() });
+                }
+                if self.termine_weg.last().is_some_and(|(_, t)| rueckgaengig(ui, &t.text)) {
+                    zurueckholen(&mut e.termine, &mut self.termine_weg);
+                }
+            });
             if e.jveg {
                 ui.add_space(step::M);
                 schreibgebuehr_feld(ui, &mut e.zeichen);
@@ -1574,11 +1598,17 @@ impl App {
                 ui.add_space(step::S);
             }
             if let Some(i) = weg {
-                e.auslagen.remove(i);
+                self.auslagen_weg.push((i, e.auslagen.remove(i)));
             }
-            if button(ui, "+ Weiterer Eintrag").clicked() {
-                e.auslagen.push(Auslage::neu(Fahrt::Andere));
-            }
+            ui.horizontal(|ui| {
+                if button(ui, "+ Weiterer Eintrag").clicked() {
+                    e.auslagen.push(Auslage::neu(Fahrt::Andere));
+                }
+                let name = |a: &Auslage| if a.text.is_empty() { a.art.name().into() } else { a.text.clone() };
+                if self.auslagen_weg.last().is_some_and(|(_, a)| rueckgaengig(ui, &name(a))) {
+                    zurueckholen(&mut e.auslagen, &mut self.auslagen_weg);
+                }
+            });
             ui.add_space(step::XS);
             hinweis(ui, "Als Preis den bezahlten Betrag eintragen. Die Fahrzeit gehört oben zu den Tätigkeiten.");
         });
@@ -2514,6 +2544,8 @@ fn app_neu(ctx: &egui::Context, s: Stammdaten, liste: Vec<Eintrag>) -> App {
         schritt: 0,
         vorhanden: None,
         entwurf: false,
+        termine_weg: vec![],
+        auslagen_weg: vec![],
         liste,
         ordner_unerreichbar: false,
         suche: String::new(),
@@ -3007,8 +3039,7 @@ mod tests {
         let (s, e) = beispiel();
         let mut app = app_neu(&ctx, s, vec![]);
         app.e = e;
-        (0..5).for_each(|_| _ = zeichne(&ctx, &mut app, ENG, Default::default()));
-        let alle = elemente(zeichne(&ctx, &mut app, ENG, Default::default()));
+        let alle = warte(&ctx, &mut app, ENG, Default::default());
         let flaeche = |name| flaeche(&alle, name).unwrap();
         let (betrag, knopf) = (flaeche("Rechnungsbetrag: 387,58 €"), flaeche("Rechnung erstellen"));
         assert!(knopf.bottom() <= ENG.y && knopf.right() <= ENG.x, "{knopf:?}");
@@ -3022,10 +3053,9 @@ mod tests {
         aussehen(&ctx);
         let (s, _) = beispiel();
         let mut app = app_neu(&ctx, s, vec![]);
-        let groesse = vec2(760.0, 520.0);
+        ctx.enable_accesskit();
         for i in 1..=10 {
-            zeichne(&ctx, &mut app, groesse, taste(egui::Key::Tab));
-            (0..20).for_each(|_| _ = zeichne(&ctx, &mut app, groesse, Default::default()));
+            warte(&ctx, &mut app, KLEIN, taste(egui::Key::Tab));
             let r = ctx.read_response(ctx.memory(|m| m.focused()).unwrap()).unwrap();
             assert!(r.interact_rect.width() > r.rect.width() - 1.0, "{i}: {:?} von {:?}", r.interact_rect, r.rect);
         }
@@ -3036,9 +3066,17 @@ mod tests {
         Some(egui::Rect::from_min_max(egui::pos2(r.x0 as f32, r.y0 as f32), egui::pos2(r.x1 as f32, r.y1 as f32)))
     }
 
-    /// Eine Eingabe im kleinsten Fenster, danach ein paar Bilder ohne, bis alles gerollt und aufgebaut ist.
-    fn im_kleinen_fenster(ctx: &egui::Context, app: &mut App, ein: egui::RawInput) -> Vec<egui::accesskit::Node> {
-        let groesse = vec2(760.0, 520.0);
+    const KLEIN: egui::Vec2 = vec2(760.0, 520.0);
+    /// Darin muss nichts rollen.
+    const HOCH: egui::Vec2 = vec2(1600.0, 3000.0);
+
+    /// Eine Eingabe, danach ein paar Bilder ohne, bis alles gerollt und aufgebaut ist.
+    fn warte(
+        ctx: &egui::Context,
+        app: &mut App,
+        groesse: egui::Vec2,
+        ein: egui::RawInput,
+    ) -> Vec<egui::accesskit::Node> {
         zeichne(ctx, app, groesse, ein);
         (0..20).for_each(|_| _ = zeichne(ctx, app, groesse, Default::default()));
         elemente(zeichne(ctx, app, groesse, Default::default()))
@@ -3054,7 +3092,7 @@ mod tests {
         app.e = e;
         let (mut da, mut weg) = (0, 0);
         for i in 0..30 {
-            let alle = im_kleinen_fenster(&ctx, &mut app, taste(egui::Key::Tab));
+            let alle = warte(&ctx, &mut app, KLEIN, taste(egui::Key::Tab));
             let fokus = ctx.read_response(ctx.memory(|m| m.focused()).unwrap()).unwrap().rect;
             match flaeche(&alle, "Weiter nach unten") {
                 Some(pfeil) => {
@@ -3069,18 +3107,13 @@ mod tests {
 
     #[test]
     fn empfaengerliste_verdeckt_nicht_das_suchfeld() {
-        use egui::{Event, Modifiers, PointerButton};
         let ctx = egui::Context::default();
         aussehen(&ctx);
         ctx.enable_accesskit();
         let (s, e) = beispiel();
         let mut app = app_neu(&ctx, Stammdaten { gerichte: vec![e.gericht; 40], ..s }, vec![]);
-        let feld = flaeche(&im_kleinen_fenster(&ctx, &mut app, Default::default()), "Empfänger suchen").unwrap();
-        for pressed in [true, false] {
-            let (pos, button, modifiers) = (feld.center(), PointerButton::Primary, Modifiers::NONE);
-            let events = vec![Event::PointerMoved(pos), Event::PointerButton { pos, button, pressed, modifiers }];
-            im_kleinen_fenster(&ctx, &mut app, egui::RawInput { events, ..Default::default() });
-        }
+        klicke(&ctx, &mut app, KLEIN, "Empfänger suchen");
+        let feld = flaeche(&warte(&ctx, &mut app, KLEIN, Default::default()), "Empfänger suchen").unwrap();
         let id = ctx.memory(|m| m.focused()).unwrap().with("liste");
         let liste = ctx.memory(|m| m.area_rect(id)).expect("Liste ist nicht offen");
         assert!(!liste.intersects(feld) && liste.height() > 150.0, "{liste:?} über {feld:?}");
@@ -3099,9 +3132,7 @@ mod tests {
         app.e.termine[0].arbeit = "x:5".into();
         app.e.auslagen[0].preis = "53.50".into();
         app.e.auslagen.push(Auslage { km: "x".into(), ..Auslage::neu(Fahrt::Pkw) });
-        let hoch = vec2(1600.0, 3000.0);
-        (0..3).for_each(|_| _ = zeichne(&ctx, &mut app, hoch, Default::default()));
-        let alle = elemente(zeichne(&ctx, &mut app, hoch, Default::default()));
+        let alle = warte(&ctx, &mut app, HOCH, Default::default());
         // Datum, Tätigkeit, Stunden und Minuten, Preis, Kilometer
         let gruende: Vec<_> = alle.iter().filter(|n| n.invalid().is_some()).map(|n| n.description().unwrap()).collect();
         assert_eq!(gruende.len(), 6, "{gruende:?}");
@@ -3126,10 +3157,8 @@ mod tests {
         app.s.plz.clear();
         app.s.satz_m2 = "98.00".into();
         (app.s.email, app.s.ust_id, app.s.telefon) = ("erika".into(), "123456789".into(), "1".into());
-        let hoch = vec2(1600.0, 3000.0);
         let rot = |app: &mut App| {
-            (0..3).for_each(|_| _ = zeichne(&ctx, app, hoch, Default::default()));
-            let alle = elemente(zeichne(&ctx, app, hoch, Default::default()));
+            let alle = warte(&ctx, app, HOCH, Default::default());
             alle.iter().filter(|n| n.invalid().is_some()).count()
         };
         // Leere Felder werden erst nach dem Speichern rot.
@@ -3139,5 +3168,35 @@ mod tests {
         assert!(app.status.is_empty());
         app.dialog = None;
         assert_eq!(rot(&mut app), 5);
+    }
+
+    fn klicke(ctx: &egui::Context, app: &mut App, groesse: egui::Vec2, name: &str) {
+        let ort = flaeche(&warte(ctx, app, groesse, Default::default()), name).expect(name).center();
+        for pressed in [true, false] {
+            let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+            let klick = egui::Event::PointerButton { pos: ort, button, pressed, modifiers };
+            let events = vec![egui::Event::PointerMoved(ort), klick];
+            warte(ctx, app, groesse, egui::RawInput { events, ..Default::default() });
+        }
+    }
+
+    #[test]
+    fn entfernte_zeilen_lassen_sich_zurueckholen() {
+        let ctx = egui::Context::default();
+        aussehen(&ctx);
+        ctx.enable_accesskit();
+        let (s, e) = beispiel();
+        let mut app = app_neu(&ctx, s, vec![]);
+        app.e = e.clone();
+        // Zweimal, wie bei einem Doppelklick aus Versehen
+        klicke(&ctx, &mut app, HOCH, "Entfernen");
+        klicke(&ctx, &mut app, HOCH, "Entfernen");
+        assert_eq!(app.e.termine.len(), 1);
+        klicke(&ctx, &mut app, HOCH, "Rückgängig");
+        klicke(&ctx, &mut app, HOCH, "Rückgängig");
+        assert!(app.e == e);
+        klicke(&ctx, &mut app, HOCH, "Entfernen");
+        app.ausfuehren(Danach::Neu(Gericht::default()));
+        assert!(app.termine_weg.is_empty());
     }
 }
