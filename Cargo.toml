@@ -10,7 +10,7 @@ description = "E-Rechnungen (ZUGFeRD / XRechnung) für alle, die nach Zeit abrec
 [dependencies]
 chrono = "0.4.46"
 dirs = "7"
-eframe = "0.38.1"
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11"] }
 # Dieselbe Version wie in krilla, das damit die Schrift setzt.
 harfrust = "0.16"
 image = { version = "0.25", default-features = false, features = ["png"] }
@@ -21,8 +21,12 @@ rfd = "0.18.0"
 rust_decimal = "1.43"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# eframe ohne seine Vorgaben lässt auch die von winit weg: die Titelleiste unter GNOME mit Wayland.
+winit = "0.30"
 
 [target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu_no_default_features"] }
+wgpu = { version = "30", default-features = false, features = ["dx12"] }
 windows = { version = "0.62.2", features = ["UI_Shell", "Win32_System_Registry"] }
 
 [target.'cfg(windows)'.build-dependencies]

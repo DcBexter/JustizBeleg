@@ -39,8 +39,8 @@ jobs:
       version: ${{ needs.version.outputs.version }}
       name: JustizBeleg
       programm: justizbeleg
-      deb-recommends: mesa-vulkan-drivers, dbus, xdg-utils, xdg-user-dirs, xdg-desktop-portal | zenity, pkexec | policykit-1
-      rpm-recommends: mesa-vulkan-drivers, xdg-utils, xdg-user-dirs, xdg-desktop-portal, polkit
+      deb-recommends: dbus, xdg-utils, xdg-user-dirs, xdg-desktop-portal | zenity, pkexec | policykit-1
+      rpm-recommends: xdg-utils, xdg-user-dirs, xdg-desktop-portal, polkit
 
   release:
     needs: [version, test, pakete]
