@@ -8,7 +8,7 @@ if [ "$1" = installiert ]; then
   touch /tmp/vorher
 else
   test -f "$daten/rechnungen/probe.json"
-  # Zwischenspeicher von Grafik und Schriften legt das System an
-  test -z "$(find "$HOME" -newer /tmp/vorher -type f ! -path "$daten/*" ! -path "$HOME/.cache/*")"
+  # Zwischenspeicher von Grafik und Schriften legt das System an, die Sitzung der Fenstermanager Mutter, der auf RHEL 10 das Bild macht
+  test -z "$(find "$HOME" -newer /tmp/vorher -type f ! -path "$daten/*" ! -path "$HOME/.cache/*" ! -path "$HOME/.local/share/mutter/*")"
   test -z "$(find /usr /opt /etc -iname '*justizbeleg*')"
 fi
