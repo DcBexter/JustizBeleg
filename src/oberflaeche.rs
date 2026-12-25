@@ -182,8 +182,14 @@ fn eng(ctx: &egui::Context) -> bool {
 /// Schaltfläche im Menüband: großes Symbol, darunter bis zu zwei Zeilen Text. Im engen Fenster ein Eintrag im Menü.
 fn bandknopf(ui: &mut egui::Ui, zeichen: &str, titel: &str, gewaehlt: bool, an: bool) -> bool {
     if eng(ui.ctx()) {
-        let knopf = egui::Button::selectable(gewaehlt, format!("{zeichen}  {}", titel.replace('\n', " ")));
-        return ui.add_enabled(an, knopf).clicked();
+        let titel = titel.replace('\n', " ");
+        let mut knopf = egui::Button::selectable(gewaehlt, format!("{zeichen}  {titel}"));
+        if gewaehlt {
+            knopf = knopf.right_text(icon::CHECK);
+        }
+        let r = ui.add_enabled(an, knopf);
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, an, gewaehlt, &titel));
+        return r.clicked();
     }
     let (rect, r) = ui.allocate_exact_size(vec2(96.0, 84.0), if an { Sense::click() } else { Sense::hover() });
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, an, gewaehlt, titel.replace('\n', " ")));
@@ -197,6 +203,11 @@ fn bandknopf(ui: &mut egui::Ui, zeichen: &str, titel: &str, gewaehlt: bool, an: 
     let rahmen = if r.has_focus() { Stroke::new(2.0, pal(ui).accent) } else { Stroke::NONE };
     let p = ui.painter();
     p.rect(rect, 6.0, fuellung, rahmen, egui::StrokeKind::Inside);
+    if gewaehlt {
+        // Die blasse Fläche allein übersieht man leicht.
+        let strich = egui::Rect::from_center_size(rect.center_bottom() - vec2(0.0, 2.0), vec2(48.0, 3.0));
+        p.rect_filled(strich, 1.5, pal(ui).accent);
+    }
     let (farbe, text) = if an { (pal(ui).accent, pal(ui).text) } else { (pal(ui).weak, pal(ui).weak) };
     p.text(rect.center_top() + vec2(0.0, 22.0), Align2::CENTER_CENTER, zeichen, FontId::proportional(32.0), farbe);
     for (i, zeile) in titel.split('\n').enumerate() {
@@ -209,6 +220,15 @@ fn bandknopf(ui: &mut egui::Ui, zeichen: &str, titel: &str, gewaehlt: bool, an: 
         );
     }
     an && r.clicked()
+}
+
+/// Einer von mehreren Werten zum Umschalten. Der Haken zeigt den gewählten auch ohne Farbe.
+fn wahlknopf(ui: &mut egui::Ui, gewaehlt: bool, text: &str, breite: f32) -> bool {
+    let haken = if gewaehlt { format!("{} {text}", icon::CHECK) } else { text.into() };
+    let knopf = egui::Button::selectable(gewaehlt, haken).frame_when_inactive(true).min_size(vec2(breite, 38.0));
+    let r = ui.add(knopf);
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, gewaehlt, text));
+    r.clicked()
 }
 
 fn bandgruppe(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)) {
@@ -781,10 +801,7 @@ fn jahr_auswahl(ui: &mut egui::Ui, liste: &[Eintrag], jahr: &mut Option<Option<i
                 Some(None) => "Ohne Datum".into(),
                 None => "Alle".into(),
             };
-            if ui
-                .add(egui::Button::selectable(*jahr == j, name).frame_when_inactive(true).min_size(vec2(64.0, 38.0)))
-                .clicked()
-            {
+            if wahlknopf(ui, *jahr == j, &name, 64.0) {
                 *jahr = j;
             }
         }
@@ -957,8 +974,7 @@ fn satz_auswahl(ui: &mut egui::Ui, saetze: Vec<(&str, &str)>, stundensatz: &mut 
     };
     ui.with_layout(layout, |ui| {
         for (name, satz) in saetze {
-            let knopf = egui::Button::selectable(stundensatz.trim() == satz, format!("{name}: {satz} €"));
-            if ui.add(knopf.frame_when_inactive(true).min_size(vec2(breite, 38.0))).clicked() {
+            if wahlknopf(ui, stundensatz.trim() == satz, &format!("{name}: {satz} €"), breite) {
                 *stundensatz = satz.into();
             }
         }
@@ -1108,7 +1124,7 @@ fn dialog_kopf(ui: &mut egui::Ui, zeichen: &str, farbe: impl Fn(&Pal) -> Color32
     let farbe = farbe(pal(ui));
     ui.horizontal(|ui| {
         ui.label(RichText::new(zeichen).size(34.0).color(farbe));
-        ui.label(fett(titel, 21.0));
+        ui.add(egui::Label::new(fett(titel, 21.0)).wrap());
     });
     ui.add_space(step::S);
 }
