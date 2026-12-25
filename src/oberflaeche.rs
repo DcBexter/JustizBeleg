@@ -222,7 +222,7 @@ fn bandgruppe(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)
     });
 }
 
-/// Textfeld mit rotem Rahmen und Erklärung, sobald etwas Falsches darin steht.
+/// Textfeld, rot umrandet, sobald etwas Falsches darin steht. Den Grund zeigt `fehlertext`, Screenreader lesen ihn am Feld.
 fn feld(ui: &mut egui::Ui, wert: &mut String, hinweis: &str, breite: f32, fehler: Option<String>) -> egui::Response {
     ui.scope(|ui| {
         let rot = fehler.is_some();
@@ -236,25 +236,30 @@ fn feld(ui: &mut egui::Ui, wert: &mut String, hinweis: &str, breite: f32, fehler
                 .hint_text(RichText::new(hinweis).color(pal(ui).weak))
                 .align(egui::Align2::LEFT_CENTER),
         );
-        if rot {
+        if let Some(f) = fehler {
             zum_fehler(ui, &r);
+            ui.ctx().accesskit_node_builder(r.id, |n| {
+                n.set_invalid(egui::accesskit::Invalid::True);
+                n.set_description(f);
+            });
         }
-        match fehler {
-            Some(f) => r.on_hover_text(f),
-            None => r,
-        }
+        r
     })
     .inner
+}
+
+/// Rot allein reicht nicht, wenn jemand Farben schlecht unterscheidet.
+fn fehlertext(ui: &mut egui::Ui, fehler: Option<String>) {
+    if let Some(f) = fehler {
+        ui.add(egui::Label::new(RichText::new(f).color(pal(ui).danger)).wrap());
+    }
 }
 
 fn zeile(ui: &mut egui::Ui, name: &str, wert: &mut String, hinweis: &str, breite: f32, fehler: Option<String>) {
     let l = ui.label(name);
     ui.vertical(|ui| {
         feld(ui, wert, hinweis, breite, fehler.clone()).labelled_by(l.id);
-        // Rot allein reicht nicht, wenn jemand Farben schlecht unterscheidet.
-        if let Some(f) = fehler {
-            ui.label(RichText::new(f).color(pal(ui).danger));
-        }
+        fehlertext(ui, fehler);
     });
     ui.end_row();
 }
@@ -284,8 +289,15 @@ fn zum_fehler(ui: &egui::Ui, r: &egui::Response) {
 
 /// Datum zum Eintippen, beim Anklicken geht zusätzlich ein Kalender auf.
 fn datum_feld(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id, streng: bool) {
-    use egui::{Popup, PopupCloseBehavior, SetOpenCommand};
     let fehler = fehlt(streng, wert, falsch(wert, datum));
+    ui.vertical(|ui| {
+        datum_eingabe(ui, wert, titel, fehler.clone());
+        fehlertext(ui, fehler);
+    });
+}
+
+fn datum_eingabe(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id, fehler: Option<String>) {
+    use egui::{Popup, PopupCloseBehavior, SetOpenCommand};
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = step::XS;
         let r = feld(ui, wert, "TT.MM.JJJJ", 118.0, fehler).labelled_by(titel);
@@ -401,11 +413,11 @@ fn zeit_feld(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id, streng: bool
         Ok(0) if streng => Some(FEHLT.into()),
         ergebnis => ergebnis.err(),
     };
-    ui.horizontal(|ui| {
+    let felder = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = step::S;
         let rh = feld(ui, &mut h, "0", 56.0, fehler.clone()).labelled_by(titel);
         ui.label("Std.");
-        let rm = feld(ui, &mut m, "00", 56.0, fehler).labelled_by(titel);
+        let rm = feld(ui, &mut m, "00", 56.0, fehler.clone()).labelled_by(titel);
         ui.label("Min.");
         if rh.changed() || rm.changed() {
             // Wer aus Gewohnheit „0:55“ tippt, landet nach dem Doppelpunkt im Minutenfeld.
@@ -419,6 +431,8 @@ fn zeit_feld(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id, streng: bool
             *wert = if h.is_empty() && m.is_empty() { String::new() } else { format!("{h}:{m}") };
         }
     });
+    ui.set_max_width(felder.response.rect.width());
+    fehlertext(ui, fehler);
 }
 
 fn steuer_text(enthalten: u32, ust: u32) -> String {
@@ -854,10 +868,11 @@ fn mit_titel<R>(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::U
     .inner
 }
 
-fn taetigkeit_feld(ui: &mut egui::Ui, t: &mut Termin, breite: f32, streng: bool, jveg: bool) -> egui::Response {
+fn taetigkeit_feld(ui: &mut egui::Ui, t: &mut Termin, breite: f32, titel: egui::Id, streng: bool, jveg: bool) {
     let f = (streng && jveg && t.tag_fehlt()).then(|| "Bitte „…“ durch das Datum ersetzen".into());
     let f = fehlt(streng, &t.text, f);
-    feld(ui, &mut t.text, "z. B. Ortsbesichtigung", breite, f)
+    feld(ui, &mut t.text, "z. B. Ortsbesichtigung", breite, f.clone()).labelled_by(titel);
+    fehlertext(ui, f);
 }
 
 fn art_auswahl(ui: &mut egui::Ui, e: &mut Eingabe, breite: f32) {
@@ -938,15 +953,16 @@ fn satz_auswahl(ui: &mut egui::Ui, saetze: Vec<(&str, &str)>, stundensatz: &mut 
 }
 
 fn schreibgebuehr_feld(ui: &mut egui::Ui, zeichen: &mut String) {
+    let f = falsch(zeichen, schreibgebuehr);
     mit_titel(ui, "Schreibgebühr (freiwillig)", |ui, l| {
         ui.spacing_mut().item_spacing.x = step::S;
-        let f = falsch(zeichen, schreibgebuehr);
-        feld(ui, zeichen, "z. B. 24300", 120.0, f).labelled_by(l);
+        feld(ui, zeichen, "z. B. 24300", 120.0, f.clone()).labelled_by(l);
         ui.label("Zeichen");
         if let Ok(p) = schreibgebuehr(zeichen) {
             ui.label(format!("= {}", euro(p.netto)));
         }
     });
+    fehlertext(ui, f);
 }
 
 /// Was beim Empfänger noch fehlt oder falsch ist.
@@ -970,7 +986,9 @@ fn empfaenger_fehler(g: &Gericht) -> Vec<String> {
 /// Ein Eintrag bei Fahrt und Auslagen. `true`, wenn er entfernt werden soll.
 fn auslage_zeile(ui: &mut egui::Ui, i: usize, a: &mut Auslage, textbreite: f32, streng: bool) -> bool {
     let streng = streng && !a.leer();
-    ui.horizontal(|ui| {
+    // Unter der ganzen Zeile, neben den schmalen Feldern ist kein Platz.
+    let mut fehler = vec![];
+    let weg = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = step::L;
         mit_titel(ui, "Art", |ui, l| {
             egui::ComboBox::from_id_salt(("fahrt", i))
@@ -991,20 +1009,15 @@ fn auslage_zeile(ui: &mut egui::Ui, i: usize, a: &mut Auslage, textbreite: f32, 
                 } else {
                     ("Bezeichnung (freiwillig)", "z. B. Bahnfahrt hin und zurück", None)
                 };
+                fehler.push((titel, f.clone()));
                 mit_titel(ui, titel, |ui, l| feld(ui, &mut a.text, beispiel, textbreite, f).labelled_by(l));
-                let f = fehlt(streng, &a.preis, falsch(&a.preis, zahl));
-                betrag_feld(ui, "Preis", &mut a.preis, "€", f);
+                fehler.push(betrag_feld(ui, "Preis", &mut a.preis, "€", streng));
             }
             Fahrt::Pkw => {
-                let f = fehlt(streng, &a.km, falsch(&a.km, zahl));
-                betrag_feld(ui, "Kilometer", &mut a.km, "km", f);
-                let f = fehlt(streng, &a.preis_km, falsch(&a.preis_km, zahl));
-                betrag_feld(ui, "Preis je Kilometer", &mut a.preis_km, "€", f);
+                fehler.push(betrag_feld(ui, "Kilometer", &mut a.km, "km", streng));
+                fehler.push(betrag_feld(ui, "Preis je Kilometer", &mut a.preis_km, "€", streng));
             }
-            Fahrt::Fahrrad => {
-                let f = falsch(&a.preis_rad, zahl);
-                betrag_feld(ui, "Preis (freiwillig)", &mut a.preis_rad, "€", f);
-            }
+            Fahrt::Fahrrad => fehler.push(betrag_feld(ui, "Preis (freiwillig)", &mut a.preis_rad, "€", false)),
         }
         mit_titel(ui, "Umsatzsteuer", |ui, l| {
             let (enthalten, ust) = a.steuer();
@@ -1026,16 +1039,28 @@ fn auslage_zeile(ui: &mut egui::Ui, i: usize, a: &mut Auslage, textbreite: f32, 
                 .labelled_by(l);
         });
         mit_titel(ui, "", |ui, _| button(ui, "Entfernen").clicked())
-    })
-    .inner
+    });
+    for (titel, f) in fehler {
+        fehlertext(ui, f.map(|f| format!("{titel}: {f}")));
+    }
+    weg.inner
 }
 
-fn betrag_feld(ui: &mut egui::Ui, titel: &str, wert: &mut String, einheit: &str, fehler: Option<String>) {
+/// Liefert den Titel und was an der Eingabe falsch ist.
+fn betrag_feld<'a>(
+    ui: &mut egui::Ui,
+    titel: &'a str,
+    wert: &mut String,
+    einheit: &str,
+    streng: bool,
+) -> (&'a str, Option<String>) {
+    let fehler = fehlt(streng, wert, falsch(wert, zahl));
     mit_titel(ui, titel, |ui, l| {
         ui.spacing_mut().item_spacing.x = step::S;
-        feld(ui, wert, if einheit == "km" { "0" } else { "0,00" }, 80.0, fehler).labelled_by(l);
+        feld(ui, wert, if einheit == "km" { "0" } else { "0,00" }, 80.0, fehler.clone()).labelled_by(l);
         ui.label(einheit);
     });
+    (titel, fehler)
 }
 
 fn dialog_kopf(ui: &mut egui::Ui, zeichen: &str, farbe: impl Fn(&Pal) -> Color32, titel: &str) {
@@ -1483,12 +1508,16 @@ impl App {
                     let k = ["Was wurde gemacht?", "Dauer"].map(|k| ui.label(fett(k, 16.0)).id);
                     ui.end_row();
                     for (i, t) in e.termine.iter_mut().enumerate() {
+                        // Steht unter einem Feld ein Fehler, bleiben die anderen in der Zeile oben.
                         if let Some(kd) = kd {
-                            datum_feld(ui, &mut t.datum, kd, streng);
+                            ui.vertical(|ui| {
+                                ui.set_max_width(160.0);
+                                datum_feld(ui, &mut t.datum, kd, streng);
+                            });
                         }
-                        taetigkeit_feld(ui, t, textbreite, streng, e.jveg).labelled_by(k[0]);
-                        zeit_feld(ui, &mut t.arbeit, k[1], streng);
-                        if entfernbar && button(ui, "Entfernen").clicked() {
+                        ui.vertical(|ui| taetigkeit_feld(ui, t, textbreite, k[0], streng, e.jveg));
+                        ui.vertical(|ui| zeit_feld(ui, &mut t.arbeit, k[1], streng));
+                        if entfernbar && ui.vertical(|ui| button(ui, "Entfernen").clicked()).inner {
                             weg = Some(i);
                         }
                         ui.end_row();
@@ -2998,5 +3027,32 @@ mod tests {
         let id = ctx.memory(|m| m.focused()).unwrap().with("liste");
         let liste = ctx.memory(|m| m.area_rect(id)).expect("Liste ist nicht offen");
         assert!(!liste.intersects(feld) && liste.height() > 150.0, "{liste:?} über {feld:?}");
+    }
+
+    #[test]
+    fn grund_des_fehlers_steht_unter_dem_feld() {
+        let ctx = egui::Context::default();
+        aussehen(&ctx);
+        ctx.enable_accesskit();
+        let (s, e) = beispiel();
+        let mut app = app_neu(&ctx, s, vec![]);
+        (app.e, app.streng) = (e, true);
+        app.e.datum = "31.02.27".into();
+        app.e.termine[0].text.clear();
+        app.e.termine[0].arbeit = "x:5".into();
+        app.e.auslagen[0].preis = "53.50".into();
+        app.e.auslagen.push(Auslage { km: "x".into(), ..Auslage::neu(Fahrt::Pkw) });
+        let hoch = vec2(1600.0, 3000.0);
+        (0..3).for_each(|_| _ = zeichne(&ctx, &mut app, hoch, Default::default()));
+        let alle = elemente(zeichne(&ctx, &mut app, hoch, Default::default()));
+        // Datum, Tätigkeit, Stunden und Minuten, Preis, Kilometer
+        let gruende: Vec<_> = alle.iter().filter(|n| n.invalid().is_some()).map(|n| n.description().unwrap()).collect();
+        assert_eq!(gruende.len(), 6, "{gruende:?}");
+        for grund in gruende {
+            assert!(
+                alle.iter().any(|n| n.value().is_some_and(|text| text.ends_with(grund))),
+                "„{grund}“ fehlt als Text"
+            );
+        }
     }
 }
