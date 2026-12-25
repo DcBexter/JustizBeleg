@@ -925,6 +925,42 @@ fn taetigkeit_feld(ui: &mut egui::Ui, t: &mut Termin, breite: f32, zeile: usize,
     fehlertext(ui, f);
 }
 
+/// Alle Tätigkeiten. Liefert den Platz der Zeile, die entfernt werden soll.
+fn taetigkeiten_tabelle(ui: &mut egui::Ui, e: &mut Eingabe, streng: bool) -> Option<usize> {
+    let textbreite = (ui.available_width() - if e.jveg { 380.0 } else { 566.0 }).max(200.0);
+    let entfernbar = e.termine.len() > 1 || !e.jveg;
+    let mut weg = None;
+    egui::Grid::new("termine").num_columns(4).spacing([step::L, step::S]).show(ui, |ui| {
+        if !e.jveg {
+            ui.label(fett("Datum", 16.0));
+        }
+        for k in ["Was wurde gemacht?", "Dauer"] {
+            ui.label(fett(k, 16.0));
+        }
+        ui.end_row();
+        for (i, t) in e.termine.iter_mut().enumerate() {
+            let zeile = i + 1;
+            // Steht unter einem Feld ein Fehler, bleiben die anderen in der Zeile oben.
+            if !e.jveg {
+                ui.vertical(|ui| {
+                    ui.set_max_width(160.0);
+                    datum_feld(ui, &mut t.datum, &format!("Datum, Tätigkeit {zeile}"), streng);
+                });
+            }
+            ui.vertical(|ui| taetigkeit_feld(ui, t, textbreite, zeile, streng, e.jveg));
+            ui.vertical(|ui| zeit_feld(ui, &mut t.arbeit, zeile, streng));
+            if entfernbar {
+                let r = ui.vertical(|ui| button(ui, "Entfernen")).inner;
+                if benennen(r, || format!("Entfernen, Tätigkeit {zeile}")).clicked() {
+                    weg = Some(i);
+                }
+            }
+            ui.end_row();
+        }
+    });
+    weg
+}
+
 fn art_auswahl(ui: &mut egui::Ui, e: &mut Eingabe, breite: f32) {
     const OHNE: &str = "Ohne Einleitungstext";
     const EIGENER: &str = "Eigener Einleitungstext";
@@ -1584,39 +1620,8 @@ impl App {
         let streng = self.streng;
         let e = &mut self.e;
         karte(ui, if e.jveg { "4. Tätigkeiten" } else { "3. Tätigkeiten" }, |ui| {
-            let textbreite = (ui.available_width() - if e.jveg { 380.0 } else { 566.0 }).max(200.0);
-            let mut weg = None;
-            let entfernbar = e.termine.len() > 1 || !e.jveg;
-            if !e.termine.is_empty() {
-                egui::Grid::new("termine").num_columns(4).spacing([step::L, step::S]).show(ui, |ui| {
-                    if !e.jveg {
-                        ui.label(fett("Datum", 16.0));
-                    }
-                    for k in ["Was wurde gemacht?", "Dauer"] {
-                        ui.label(fett(k, 16.0));
-                    }
-                    ui.end_row();
-                    for (i, t) in e.termine.iter_mut().enumerate() {
-                        let zeile = i + 1;
-                        // Steht unter einem Feld ein Fehler, bleiben die anderen in der Zeile oben.
-                        if !e.jveg {
-                            ui.vertical(|ui| {
-                                ui.set_max_width(160.0);
-                                datum_feld(ui, &mut t.datum, &format!("Datum, Tätigkeit {zeile}"), streng);
-                            });
-                        }
-                        ui.vertical(|ui| taetigkeit_feld(ui, t, textbreite, zeile, streng, e.jveg));
-                        ui.vertical(|ui| zeit_feld(ui, &mut t.arbeit, zeile, streng));
-                        if entfernbar {
-                            let r = ui.vertical(|ui| button(ui, "Entfernen")).inner;
-                            if benennen(r, || format!("Entfernen, Tätigkeit {zeile}")).clicked() {
-                                weg = Some(i);
-                            }
-                        }
-                        ui.end_row();
-                    }
-                });
-            }
+            // Ohne Zeilen auch keine Überschriften
+            let weg = if e.termine.is_empty() { None } else { taetigkeiten_tabelle(ui, e, streng) };
             if let Some(i) = weg {
                 self.termine_weg.push((i, e.termine.remove(i)));
             }
