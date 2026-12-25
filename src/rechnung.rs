@@ -691,6 +691,16 @@ pub fn iban_ok(s: &str) -> bool {
         && mod97_ok(&format!("{}{}", &s[4..], &s[..4]))
 }
 
+/// Die Länderkennung vorne ist Pflicht (BR-CO-09), für Deutschland folgen neun Ziffern.
+/// Ob es das Land gibt, wird nicht geprüft; fremde Nummern sind sonst je Land verschieden aufgebaut.
+pub fn ust_id_ok(s: &str) -> bool {
+    let s = kompakt(s);
+    match s.strip_prefix("DE") {
+        Some(nr) => nr.len() == 9 && nr.bytes().all(|b| b.is_ascii_digit()),
+        None => s.bytes().take(2).all(|b| b.is_ascii_alphabetic()) && s.bytes().any(|b| b.is_ascii_digit()),
+    }
+}
+
 pub fn leitweg_ok(s: &str) -> bool {
     let s = kompakt(s);
     let teile: Vec<&str> = s.split('-').collect();
@@ -739,6 +749,9 @@ pub fn maengel(s: &Stammdaten, e: &Eingabe) -> Vec<String> {
     }
     if s.steuernummer.trim().is_empty() && s.ust_id.trim().is_empty() {
         m.push("Meine Daten: Steuernummer oder USt-IdNr. fehlt".into());
+    }
+    if !s.ust_id.trim().is_empty() && !ust_id_ok(&s.ust_id) {
+        m.push("Meine Daten: Die USt-IdNr. ist ungültig (Beispiel: DE123456789)".into());
     }
     if !s.iban.trim().is_empty() && !iban_ok(&s.iban) {
         m.push("Meine Daten: Die IBAN enthält einen Tippfehler".into());
@@ -1309,6 +1322,20 @@ mod tests {
         e.aktenzeichen.clear();
         assert_eq!(maengel(&s, &e).len(), 3);
         assert!(!iban_ok("ÄÖÜ") && !iban_ok("DE"));
+    }
+
+    #[test]
+    fn ust_id_mit_laenderkennung() {
+        for ok in
+            ["DE123456788", " de 123 456 788 ", "ATU12345678", "CHE-123.456.788 MWST", "ESX1234567X", "XI123456789"]
+        {
+            assert!(ust_id_ok(ok), "{ok}");
+        }
+        for falsch in
+            ["", "123456788", "12/345/67890", "DE12345678", "DE1234567890", "DE12345678X", "D123456788", "AT", "ÄT1"]
+        {
+            assert!(!ust_id_ok(falsch), "{falsch}");
+        }
     }
 
     #[test]
