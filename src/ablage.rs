@@ -95,9 +95,13 @@ pub const MONATE: [&str; 12] = [
 ];
 
 fn datei() -> PathBuf {
-    let ordner = std::env::var_os("JUSTIZBELEG_DATEN")
-        .map(PathBuf::from)
-        .or_else(|| dirs::config_dir().map(|d| d.join(PROGRAMM.name)));
+    let ordner = std::env::var_os("JUSTIZBELEG_DATEN").map(PathBuf::from).or_else(|| {
+        if cfg!(test) {
+            // Tests dürfen nie an die echten Daten.
+            return Some(std::env::temp_dir().join(format!("justizbeleg-daten-{}", std::process::id())));
+        }
+        dirs::config_dir().map(|d| d.join(PROGRAMM.name))
+    });
     ordner.unwrap_or_default().join("daten.json")
 }
 

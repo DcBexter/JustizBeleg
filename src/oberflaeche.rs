@@ -1161,7 +1161,10 @@ impl App {
     }
 
     fn schreibe_rechnung(&mut self) {
-        match ablage::speichern(Path::new(self.s.ordner.trim()), &self.s, &self.e, self.vorhanden.is_some()) {
+        // Eine geänderte Rechnung bleibt, wo sie ist, auch wenn der Ordner inzwischen gewechselt hat.
+        let bisher = self.vorhanden.as_deref().and_then(Path::parent);
+        let ordner = bisher.unwrap_or(Path::new(self.s.ordner.trim()));
+        match ablage::speichern(ordner, &self.s, &self.e, self.vorhanden.is_some()) {
             Err(f) => self.fehler("Die Rechnung wurde nicht gespeichert", f),
             Ok(dateien) => {
                 if self.vorhanden.is_none() {
@@ -1873,13 +1876,19 @@ impl App {
             });
             ui.add_space(step::S);
         }
-        hinweis(ui, format!("Gespeichert in {}. Später zu finden unter „Meine Rechnungen“.", self.s.ordner));
+        let ordner = dateien.first().and_then(|p| p.parent()).unwrap_or(Path::new(""));
+        let spaeter = if ordner == Path::new(self.s.ordner.trim()) {
+            " Später zu finden unter „Meine Rechnungen“."
+        } else {
+            ""
+        };
+        hinweis(ui, format!("Gespeichert in {}.{spaeter}", ordner.display()));
         rust_bausteine::look::buttons(ui, |ui| {
             if haupt(ui, "Rechnung ansehen", neu) {
                 oeffnen = dateien.first().cloned();
             }
             if button(ui, "Ordner öffnen").clicked() {
-                self.ordner_oeffnen();
+                self.oeffnen(ordner);
             }
             if button(ui, "Schließen").clicked() {
                 offen = false;
@@ -2490,6 +2499,27 @@ mod tests {
         let ok = schritt(vec![]);
         assert!(matches!(app.dialog, Some(Dialog::Hinweis(..))));
         assert!(ok.is_some() && ok != ersetzen, "{ersetzen:?} -> {ok:?}");
+    }
+
+    #[test]
+    fn geaenderte_rechnung_bleibt_in_ihrem_ordner() {
+        let ordner = std::env::temp_dir().join(format!("justizbeleg-aendern-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ordner);
+        let (alt, neu) = (ordner.join("alt"), ordner.join("neu"));
+        let (s, mut e) = beispiel();
+        e.nummer = "2027-101".into();
+        let pdf = ablage::speichern(&alt, &s, &e, false).unwrap().remove(0);
+        let vorher = std::fs::read(&pdf).unwrap();
+        // Inzwischen steht unter „Meine Daten“ ein anderer Ordner.
+        let ctx = egui::Context::default();
+        let mut app = app_neu(&ctx, Stammdaten { ordner: neu.display().to_string(), ..s }, vec![]);
+        app.ausfuehren(Danach::Bearbeiten(Box::new(e), pdf.clone()));
+        app.e.stundensatz = "130,00".into();
+        app.schreibe_rechnung();
+        let geaendert = std::fs::read(&pdf).unwrap() != vorher;
+        let _ = std::fs::remove_dir_all(&ordner);
+        assert!(geaendert);
+        assert!(matches!(&app.dialog, Some(Dialog::Fertig(_, dateien)) if dateien[0] == pdf));
     }
 
     #[test]
