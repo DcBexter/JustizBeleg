@@ -346,7 +346,7 @@ fn zeichne(seiten: Vec<Vec<Element>>, s: &Stammdaten, e: &Eingabe, r: &Rechnung)
         enable_tagging: false,
         ..Default::default()
     });
-    let font = |d: &'static [u8]| Font::new(d.to_vec().into(), 0).ok_or("Schrift defekt");
+    let font = |d: &'static [u8]| Font::new(d.into(), 0).ok_or("Schrift defekt");
     let fonts = [font(NORMAL)?, font(FETT)?];
     let anzahl = seiten.len();
     for (i, mut elemente) in seiten.into_iter().enumerate() {
