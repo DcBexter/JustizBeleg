@@ -30,7 +30,7 @@ const TAETIGKEIT: f32 = 125.0;
 const MENGE: f32 = 355.0;
 const EINZELPREIS: f32 = 430.0;
 const UST: f32 = 465.0;
-/// Rechte Hälfte: Rechnungsdaten und Summen. Links davon darf Text `HALBE_BREITE` breit sein.
+/// Rechnungsdaten und Summen stehen in der rechten Hälfte. Text in einer Hälfte ist höchstens `HALBE_BREITE` breit.
 const RECHTE_HAELFTE: f32 = 320.0;
 const HALBE_BREITE: f32 = 230.0;
 
@@ -46,6 +46,11 @@ struct Blatt {
 }
 
 impl Blatt {
+    fn neu() -> Result<Self, String> {
+        let font = |d: &'static [u8]| harfrust::Font::new(d, 0).ok_or("Schrift defekt");
+        Ok(Self { fonts: [font(NORMAL)?, font(FETT)?], seiten: vec![vec![]], y: 60.0 })
+    }
+
     fn breite(&self, text: &str, gr: f32, fett: bool) -> f32 {
         let font = &self.fonts[fett as usize];
         let mut b = Buffer::new();
@@ -106,6 +111,15 @@ impl Blatt {
         }
         voll
     }
+
+    /// Setzt umbrochene Zeilen untereinander, notfalls auf der nächsten Seite weiter.
+    fn zeilen(&mut self, x: f32, gr: f32, fett: bool, zeilen: &[String], abstand: f32) {
+        for zeile in zeilen {
+            self.platz(0.0);
+            self.text(x, gr, fett, zeile);
+            self.y += abstand;
+        }
+    }
 }
 
 fn posten_kopf(b: &mut Blatt) {
@@ -133,35 +147,38 @@ fn zeiten_kopf(b: &mut Blatt, ein_tag: bool) {
 /// Absender, Anschrift, Rechnungsdaten und Überschrift.
 fn kopf(b: &mut Blatt, s: &Stammdaten, e: &Eingabe, r: &Rechnung) {
     let g = &e.gericht;
-    // Absender
-    b.text(LINKS, 14.0, true, s.name.trim());
-    b.y += 14.0;
-    b.text(LINKS, 9.0, false, s.zusatz.trim());
+    // Absender: links Name und Zusatz, rechts die Anschrift. Links bleibt der Platz neben ihrer längsten Zeile.
+    let anschrift: Vec<String> = [
+        s.strasse.trim(),
+        &format!("{} {}", s.plz.trim(), s.ort.trim()),
+        &format!("Tel. {}", s.telefon.trim()),
+        s.email.trim(),
+    ]
+    .iter()
+    .flat_map(|z| b.umbruch(z, 9.0, false, HALBE_BREITE))
+    .collect();
+    let breite = anschrift.iter().map(|z| b.breite(z, 9.0, false)).fold(0.0, f32::max);
+    let max = RECHTS - LINKS - breite - 12.0;
+    b.zeilen(LINKS, 14.0, true, &b.umbruch(&s.name, 14.0, true, max), 14.0);
+    b.zeilen(LINKS, 9.0, false, &b.umbruch(&s.zusatz, 9.0, false, max), 11.0);
+    let ende_links = b.y;
     b.y = 60.0;
-    for z in [
-        s.strasse.trim().to_string(),
-        format!("{} {}", s.plz.trim(), s.ort.trim()),
-        format!("Tel. {}", s.telefon.trim()),
-        s.email.trim().into(),
-    ] {
+    for z in anschrift {
         b.rechts(RECHTS, 9.0, false, &z);
         b.y += 12.0;
     }
 
-    // Anschrift (Sichtfenster) und Rechnungsdaten
-    b.y = 140.0;
-    b.text(LINKS, 7.0, false, &format!("{} · {} · {} {}", s.name.trim(), s.strasse.trim(), s.plz.trim(), s.ort.trim()));
-    b.y = 158.0;
-    for zeile in b.umbruch(&g.name, 11.0, false, HALBE_BREITE) {
-        b.text(LINKS, 11.0, false, &zeile);
-        b.y += 14.0;
+    // Anschrift (Sichtfenster) und Rechnungsdaten, nur bei sehr langen Angaben im Absender weiter unten
+    b.y = b.y.max(ende_links).max(140.0);
+    let absender = format!("{} · {} · {} {}", s.name.trim(), s.strasse.trim(), s.plz.trim(), s.ort.trim());
+    b.zeilen(LINKS, 7.0, false, &b.umbruch(&absender, 7.0, false, RECHTS - LINKS), 9.0);
+    b.y += 9.0;
+    let oben = b.y;
+    let ort = format!("{} {}", g.plz.trim(), g.ort.trim());
+    for zeile in [vec![g.name.clone()], g.zeilen(), vec![ort]].concat() {
+        b.zeilen(LINKS, 11.0, false, &b.umbruch(&zeile, 11.0, false, HALBE_BREITE), 14.0);
     }
-    for zeile in g.zeilen() {
-        b.text(LINKS, 11.0, false, &zeile);
-        b.y += 14.0;
-    }
-    b.text(LINKS, 11.0, false, &format!("{} {}", g.plz.trim(), g.ort.trim()));
-    let ende_anschrift = b.y;
+    let ende_anschrift = b.y - 14.0;
 
     let mut daten = vec![("Rechnungsnummer", e.nummer.trim().to_string()), ("Rechnungsdatum", datum_text(r.datum))];
     // Der Tag der Leistung ist Pflicht (§ 14 UStG). Sonst steht er bei den Tätigkeiten.
@@ -181,31 +198,23 @@ fn kopf(b: &mut Blatt, s: &Stammdaten, e: &Eingabe, r: &Rechnung) {
     if !s.ust_id.trim().is_empty() {
         daten.push(("USt-IdNr.", s.ust_id.trim().into()));
     }
-    b.y = 158.0;
+    b.y = oben;
     for (k, v) in daten {
         b.text(RECHTE_HAELFTE, 9.0, false, k);
-        for zeile in b.umbruch(&v, 9.0, false, 130.0) {
-            b.text(410.0, 9.0, false, &zeile);
-            b.y += 13.0;
-        }
+        b.zeilen(410.0, 9.0, false, &b.umbruch(&v, 9.0, false, 130.0), 13.0);
     }
 
     b.y = b.y.max(ende_anschrift).max(245.0) + 30.0;
     b.text(LINKS, 15.0, true, "Rechnung");
     b.y += 17.0;
     if e.jveg {
-        for zeile in b.umbruch(&format!("Vergütung nach dem JVEG in der Sache {bezug}"), 10.0, false, RECHTS - LINKS) {
-            b.text(LINKS, 10.0, false, &zeile);
-            b.y += 13.0;
-        }
+        let sache = format!("Vergütung nach dem JVEG in der Sache {bezug}");
+        b.zeilen(LINKS, 10.0, false, &b.umbruch(&sache, 10.0, false, RECHTS - LINKS), 13.0);
     }
     let einleitung = e.einleitungstext();
     if !einleitung.is_empty() {
         b.y += 12.0;
-        for zeile in b.umbruch(&einleitung, 10.0, false, RECHTS - LINKS) {
-            b.text(LINKS, 10.0, false, &zeile);
-            b.y += 13.0;
-        }
+        b.zeilen(LINKS, 10.0, false, &b.umbruch(&einleitung, 10.0, false, RECHTS - LINKS), 13.0);
     }
     b.y += 15.0;
 }
@@ -218,6 +227,7 @@ fn zeitaufstellung(b: &mut Blatt, e: &Eingabe, z: Zeit) -> Result<(), String> {
         Some(t) if !e.jveg && ein_tag => format!("Tätigkeiten am {}", datum_text(datum(&t.datum)?)),
         _ => "Tätigkeiten und Zeitaufwand".into(),
     };
+    b.platz(70.0);
     b.text(LINKS, 11.0, true, &titel);
     b.y += 18.0;
     zeiten_kopf(b, ein_tag);
@@ -230,10 +240,7 @@ fn zeitaufstellung(b: &mut Blatt, e: &Eingabe, z: Zeit) -> Result<(), String> {
             b.text(LINKS, 9.0, false, &datum_text(datum(&t.datum)?));
         }
         b.rechts(RECHTS, 9.0, false, &zeit_text(minuten(&t.arbeit)?));
-        for zeile in zeilen {
-            b.text(links, 9.0, false, &zeile);
-            b.y += 12.0;
-        }
+        b.zeilen(links, 9.0, false, &zeilen, 12.0);
         b.y += 2.0;
     }
     b.platz(60.0);
@@ -271,16 +278,10 @@ fn posten(b: &mut Blatt, r: &Rechnung) {
         b.rechts(EINZELPREIS, 9.0, false, &euro(p.preis));
         b.rechts(UST, 9.0, false, &format!("{} %", p.ust));
         b.rechts(RECHTS, 9.0, false, &euro(p.netto));
-        for zeile in name {
-            b.text(LINKS, 9.0, false, &zeile);
-            b.y += 12.0;
-        }
-        for zeile in detail {
-            b.y -= 1.0;
-            b.text(LINKS, 7.5, false, &zeile);
-            b.y += 10.0;
-        }
-        b.y += 4.0;
+        b.zeilen(LINKS, 9.0, false, &name, 12.0);
+        b.y -= 1.0;
+        b.zeilen(LINKS, 7.5, false, &detail, 9.0);
+        b.y += 5.0;
     }
 }
 
@@ -311,13 +312,13 @@ fn summen(b: &mut Blatt, s: &Stammdaten, r: &Rechnung) {
         ),
     );
     b.y += 14.0;
-    b.text(LINKS, 9.0, true, &format!("{} · IBAN {}", s.name.trim(), iban_text(&s.iban)));
+    let konto = format!("{} · IBAN {}", s.name.trim(), iban_text(&s.iban));
+    b.zeilen(LINKS, 9.0, true, &b.umbruch(&konto, 9.0, true, RECHTS - LINKS), 12.0);
 }
 
 /// Verteilt den Inhalt auf Seiten, noch ohne PDF.
 fn setze(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Blatt, String> {
-    let font = |d: &'static [u8]| harfrust::Font::new(d, 0).ok_or("Schrift defekt");
-    let mut b = Blatt { fonts: [font(NORMAL)?, font(FETT)?], seiten: vec![vec![]], y: 60.0 };
+    let mut b = Blatt::neu()?;
     kopf(&mut b, s, e, r);
     if let Some(z) = r.zeit {
         zeitaufstellung(&mut b, e, z)?;
@@ -433,4 +434,89 @@ fn zeichne(seiten: Vec<Vec<Element>>, s: &Stammdaten, e: &Eingabe, r: &Rechnung)
     doc.finish().map_err(|f| {
         format!("Das PDF konnte nicht erstellt werden. Enthält ein Feld ungewöhnliche Zeichen, z. B. Emojis? ({f:?})")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rechnung::{ARTEN, beispiel, berechne};
+
+    #[test]
+    fn umbruch_passt_und_verliert_nichts() {
+        let b = Blatt::neu().unwrap();
+        for text in ["", "kurz", "Für das Erstellen eines vorläufigen Gutachtens", &"Übungsfall".repeat(30), "a  b\nc"]
+        {
+            for max in [40.0, 130.0, 478.0] {
+                let zeilen = b.umbruch(text, 9.0, false, max);
+                assert!(zeilen.iter().all(|z| b.breite(z, 9.0, false) <= max), "{text} {max}");
+                let ohne_leer = |s: &str| s.split_whitespace().collect::<String>();
+                assert_eq!(ohne_leer(&zeilen.concat()), ohne_leer(text));
+            }
+        }
+        assert_eq!(b.umbruch("ein Wort", 9.0, false, 25.0), ["ein", "Wort"]);
+    }
+
+    /// Alle Texte liegen zwischen den Rändern und keine zwei übereinander.
+    fn pruefe(fall: &str, s: &Stammdaten, e: &Eingabe) {
+        let b = setze(s, e, &berechne(e).unwrap()).unwrap();
+        for (nr, seite) in b.seiten.iter().enumerate() {
+            let mut kaesten: Vec<(f32, f32, f32, f32, &str)> = vec![];
+            for el in seite {
+                let (Element::Text { y, .. } | Element::Linie { y }) = el;
+                assert!((60.0..=UNTEN).contains(y), "{fall}, Seite {}: y {y}", nr + 1);
+                if let Element::Text { x, y, gr, fett, text } = el {
+                    let ende = x + b.breite(text, *gr, *fett);
+                    assert!(
+                        *x >= LINKS - 0.01 && ende <= RECHTS + 0.01,
+                        "{fall}, Seite {}: {x} bis {ende} {text}",
+                        nr + 1
+                    );
+                    // Etwa die Höhe eines Großbuchstabens
+                    let oben = y - 0.7 * gr;
+                    let stoert = kaesten.iter().find(|k| *x < k.1 && k.0 < ende && oben < k.3 && k.2 < *y);
+                    assert!(stoert.is_none(), "{fall}, Seite {}: {text} liegt auf {stoert:?}", nr + 1);
+                    kaesten.push((*x, ende, oben, *y, text));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nichts_liegt_ausserhalb_oder_uebereinander() {
+        let lang = |n: usize| "Sachverständige für besonders lange Bezeichnungen ".repeat(n);
+        let (s, e) = beispiel();
+        pruefe("Beispiel", &s, &e);
+        type Aenderung = fn(&mut Stammdaten, &mut Eingabe, String);
+        let faelle: [(&str, Aenderung); 7] = [
+            ("Name", |s, _, t| s.name = t),
+            ("Zusatz", |s, _, t| s.zusatz = t),
+            ("Straße", |s, _, t| s.strasse = t),
+            ("E-Mail", |s, _, t| s.email = t.replace(' ', "")),
+            ("Gericht", |_, e, t| {
+                (e.gericht.geschaeftsstelle, e.gericht.strasse, e.gericht.ort) = (t.clone(), t.clone(), t)
+            }),
+            ("Aktenzeichen", |_, e, t| e.aktenzeichen = t),
+            ("Bezeichnungen", |_, e, t| (e.termine[0].text, e.auslagen[0].text) = (t.clone(), t)),
+        ];
+        for (fall, setze_text) in faelle {
+            let (mut s, mut e) = (s.clone(), e.clone());
+            setze_text(&mut s, &mut e, lang(4));
+            pruefe(fall, &s, &e);
+        }
+        // Hier endet jeder Abschnitt einmal knapp vor, auf und nach dem unteren Rand.
+        for n in 26..42 {
+            let mut e = e.clone();
+            e.einleitung = "lang ".repeat(n * 20);
+            pruefe(&format!("Einleitung {n}"), &s, &e);
+            e.einleitung = ARTEN[2].text.into();
+            e.termine = vec![e.termine[0].clone(); n];
+            pruefe(&format!("{n} Tätigkeiten"), &s, &e);
+            e.jveg = false;
+            e.auslagen = vec![e.auslagen[0].clone(); n];
+            pruefe(&format!("{n} Auslagen"), &s, &e);
+        }
+        let mut e = e.clone();
+        (e.termine[0].text, e.auslagen[0].text) = (lang(100), lang(100));
+        pruefe("Zeile länger als eine Seite", &s, &e);
+    }
 }
