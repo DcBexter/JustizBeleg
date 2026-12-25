@@ -278,9 +278,19 @@ pub fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> 
             p.display()
         ));
     }
+    let mut neu = vec![];
     for (p, inhalt) in &dateien {
-        rust_bausteine::settings::write(p, inhalt)
-            .map_err(|f| format!("{} lässt sich nicht speichern. Ist die Datei noch geöffnet? ({f})", p.display()))?;
+        let vorher_da = p.try_exists().unwrap_or(true);
+        if let Err(f) = settings::write(p, inhalt) {
+            // Sonst hieße es beim nächsten Versuch, die Rechnung gebe es schon.
+            for p in neu {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(format!("{} lässt sich nicht speichern. Ist die Datei noch geöffnet? ({f})", p.display()));
+        }
+        if !vorher_da {
+            neu.push(p);
+        }
     }
     if ersetzen && !ist_xrechnung(e) && xml_datei.exists() {
         // Sonst läge neben dem neuen PDF noch das XML mit den alten Angaben.
@@ -423,6 +433,24 @@ mod tests {
         assert!(neu);
         assert_eq!(zeigt(&liste), [("Fremd".into(), nr("2027-0099")), ("R_2".into(), nr("2027-0099"))]);
         std::fs::remove_dir_all(&ordner).unwrap();
+    }
+
+    #[test]
+    fn halbe_rechnung_bleibt_nicht_liegen() {
+        let ordner = std::env::temp_dir().join(format!("justizbeleg-halb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ordner);
+        // Ein Ordner an der Stelle des XML lässt nur die zweite Datei scheitern.
+        std::fs::create_dir_all(ordner.join("Rechnung_2027-001.xml")).unwrap();
+        let (s, e) = beispiel();
+        let pdf = ordner.join("Rechnung_2027-001.pdf");
+        assert!(speichern(&ordner, &s, &e, true).is_err());
+        let neu_weg = !pdf.exists();
+        // Was vorher schon da war, bleibt.
+        std::fs::write(&pdf, "alt").unwrap();
+        assert!(speichern(&ordner, &s, &e, true).is_err());
+        let altes_da = pdf.exists();
+        std::fs::remove_dir_all(&ordner).unwrap();
+        assert!(neu_weg && altes_da);
     }
 
     #[test]
