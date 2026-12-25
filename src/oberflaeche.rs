@@ -1244,42 +1244,43 @@ impl App {
         if self.e == self.stand { self.ausfuehren(ziel) } else { self.zeige(Dialog::Verwerfen(ziel)) }
     }
 
-    fn ausfuehren(&mut self, ziel: Danach) {
+    /// Eine neue Rechnung ohne Reste der vorigen, auch nicht unter „Rückgängig“.
+    fn formular_leeren(&mut self) {
         self.stand = leere_eingabe(&self.s);
-        self.streng = false;
+        (self.e, self.vorhanden, self.streng) = (self.stand.clone(), None, false);
         self.termine_weg.clear();
         self.auslagen_weg.clear();
+    }
+
+    fn ausfuehren(&mut self, ziel: Danach) {
+        self.formular_leeren();
         let mut status = String::new();
-        (self.e, self.vorhanden) = match ziel {
-            Danach::Neu(g) => (Eingabe { gericht: g, ..self.stand.clone() }, None),
+        match ziel {
+            Danach::Neu(g) => self.e.gericht = g,
             Danach::Vorlage(e) => {
                 status = format!(
                     "Aus Rechnung {} übernommen. Bitte Datum und Arbeitszeit eintragen und die Auslagen prüfen.",
                     e.nummer
                 );
                 // Was sich von Termin zu Termin ändert, muss neu eingetragen werden.
-                let termine = e.termine.iter().map(Termin::als_vorlage).collect();
-                (
-                    Eingabe {
-                        nummer: self.stand.nummer.clone(),
-                        datum: heute(),
-                        termine,
-                        schluss: None,
-                        zeichen: String::new(),
-                        ..*e
-                    },
-                    None,
-                )
+                self.e = Eingabe {
+                    nummer: self.stand.nummer.clone(),
+                    datum: heute(),
+                    termine: e.termine.iter().map(Termin::als_vorlage).collect(),
+                    schluss: None,
+                    zeichen: String::new(),
+                    ..*e
+                };
             }
             Danach::Bearbeiten(e, pdf) => {
                 self.stand = (*e).clone();
-                (*e, Some(pdf))
+                (self.e, self.vorhanden) = (*e, Some(pdf));
             }
             Danach::Schliessen => {
                 self.schliessen = true;
                 return;
             }
-        };
+        }
         self.gehe_zu(Seite::Rechnung);
         self.status = status;
     }
@@ -1318,8 +1319,7 @@ impl App {
                 }
                 let e = self.e.clone();
                 let gesichert = ablage::eingabe_speichern(&e);
-                self.stand = leere_eingabe(&self.s);
-                (self.e, self.vorhanden, self.streng) = (self.stand.clone(), None, false);
+                self.formular_leeren();
                 self.gehe_zu(Seite::Liste);
                 // Die neue Rechnung soll zu sehen sein, auch mit einem Datum aus dem Vorjahr.
                 self.jahr = Some(datum(&e.datum).ok().map(|d| d.year()));
@@ -3269,9 +3269,30 @@ mod tests {
         klicke(&ctx, &mut app, HOCH, "Rückgängig");
         klicke(&ctx, &mut app, HOCH, "Rückgängig");
         assert!(app.e == e);
-        klicke(&ctx, &mut app, HOCH, "Entfernen, Tätigkeit 1");
-        app.ausfuehren(Danach::Neu(Gericht::default()));
-        assert!(app.termine_weg.is_empty());
+    }
+
+    #[test]
+    fn rueckgaengig_holt_nichts_aus_einer_anderen_rechnung() {
+        let ordner = std::env::temp_dir().join(format!("justizbeleg-weg-{}-neu", std::process::id()));
+        let ctx = egui::Context::default();
+        let (s, e) = beispiel();
+        let gespeichert = Eingabe { nummer: "2027-801".into(), ..e.clone() };
+        let wege: [fn(&mut App, Eingabe); 4] = [
+            |app, _| app.schreibe_rechnung(),
+            |app, _| app.ausfuehren(Danach::Neu(Gericht::default())),
+            |app, e| app.ausfuehren(Danach::Vorlage(Box::new(e))),
+            |app, e| app.ausfuehren(Danach::Bearbeiten(Box::new(e), "x.pdf".into())),
+        ];
+        for (i, weg) in wege.into_iter().enumerate() {
+            let mut app = app_neu(&ctx, Stammdaten { ordner: ordner.display().to_string(), ..s.clone() }, vec![]);
+            app.e = gespeichert.clone();
+            app.termine_weg.push((0, app.e.termine.remove(0)));
+            app.auslagen_weg.push((0, app.e.auslagen.remove(0)));
+            weg(&mut app, e.clone());
+            assert!(app.termine_weg.is_empty() && app.auslagen_weg.is_empty(), "Weg {i}");
+            assert!(i > 0 || matches!(app.dialog, Some(Dialog::Fertig(..))) && app.e == app.stand);
+        }
+        std::fs::remove_dir_all(&ordner).unwrap();
     }
 
     #[test]
