@@ -1,3 +1,15 @@
+## Neu in 1.8.5
+
+- Kleine Verbesserungen im Hintergrund
+
+## New in 1.8.5
+
+- Small improvements behind the scenes
+
+## Für Entwickler
+
+- Das Menü am Knopf für Updates kommt aus `rust_bausteine::look::menu_rows` und passt damit in jedes Fenster.
+
 ## Neu in 1.8.4
 
 - **Titelleiste:** Sie behält unter Windows ihre Farbe, auch wenn sich in Windows eine Einstellung ändert.
