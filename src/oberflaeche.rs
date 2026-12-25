@@ -1013,6 +1013,13 @@ fn dialog_kopf(ui: &mut egui::Ui, zeichen: &str, farbe: impl Fn(&Pal) -> Color32
     ui.add_space(step::S);
 }
 
+const SCHRIFT_SCHRITT: f32 = 0.1;
+
+/// Die Schriftgröße einen Schritt weiter, solange es noch größer oder kleiner geht.
+fn neue_schriftgroesse(ctx: &egui::Context, schritt: f32) -> Option<f32> {
+    Some(ctx.zoom_factor() + schritt).filter(|neu| (0.75..2.05).contains(neu))
+}
+
 fn dialog_id(d: &Dialog) -> egui::Id {
     egui::Id::unique(("dialog", std::mem::discriminant(d)))
 }
@@ -1266,12 +1273,14 @@ impl App {
             });
             ui.separator();
             bandgruppe(ui, "Anzeige", |ui| {
-                let zoom = ui.ctx().zoom_factor();
-                for (zeichen, titel, neu) in [
-                    (icon::MAGNIFYING_GLASS_PLUS, "Schrift\ngrößer", zoom + 0.1),
-                    (icon::MAGNIFYING_GLASS_MINUS, "Schrift\nkleiner", zoom - 0.1),
+                for (zeichen, titel, schritt) in [
+                    (icon::MAGNIFYING_GLASS_PLUS, "Schrift\ngrößer", SCHRIFT_SCHRITT),
+                    (icon::MAGNIFYING_GLASS_MINUS, "Schrift\nkleiner", -SCHRIFT_SCHRITT),
                 ] {
-                    if bandknopf(ui, zeichen, titel, false, (0.75..2.05).contains(&neu)) {
+                    let neu = neue_schriftgroesse(ui.ctx(), schritt);
+                    if bandknopf(ui, zeichen, titel, false, neu.is_some())
+                        && let Some(neu) = neu
+                    {
                         ui.ctx().set_zoom_factor(neu);
                     }
                 }
@@ -1652,9 +1661,10 @@ impl App {
         });
         karte(ui, "Ist die Schrift groß genug?", |ui| {
             ui.horizontal(|ui| {
-                let zoom = ui.ctx().zoom_factor();
-                for (titel, neu) in [("Größer", zoom + 0.1), ("Kleiner", zoom - 0.1)] {
-                    if button(ui, titel).clicked() && (0.75..2.05).contains(&neu) {
+                for (titel, schritt) in [("Größer", SCHRIFT_SCHRITT), ("Kleiner", -SCHRIFT_SCHRITT)] {
+                    if button(ui, titel).clicked()
+                        && let Some(neu) = neue_schriftgroesse(ui.ctx(), schritt)
+                    {
                         ui.ctx().set_zoom_factor(neu);
                     }
                 }
@@ -2138,9 +2148,7 @@ impl App {
             self.daten_sichern();
         }
     }
-}
 
-impl App {
     /// Für `--screenshot`: speichert ein Bild des Fensters und beendet das Programm. Die ersten Bilder sind noch nicht fertig aufgebaut.
     fn bild_speichern(&mut self, ctx: &egui::Context) {
         let Some((datei, bilder)) = &mut self.bild else { return };
