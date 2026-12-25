@@ -7,6 +7,8 @@ use windows::core::{Result, w};
 /// Ältere Windows-Versionen erlauben das nur Programmen mit einer Freigabe von Microsoft.
 fn gesperrt() -> bool {
     let (mut wert, mut laenge) = (0u32, 4u32);
+    // SAFETY: Beide Texte enden mit einer Null (`w!`). `wert` und `laenge` leben länger als der Aufruf, und Windows
+    // schreibt höchstens `laenge` = 4 Byte, genau die Größe von `wert`.
     let fehler = unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,
