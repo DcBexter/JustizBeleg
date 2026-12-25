@@ -83,6 +83,8 @@ struct App {
     dialog_neu: bool,
     status: String,
     schliessen: bool,
+    /// Höhe der Fußzeile im vorigen Bild
+    fuss_hoehe: f32,
     /// Um so viel soll die Seite im nächsten Bild nach unten rollen.
     blaettern: f32,
     /// Die Ordnerauswahl braucht das Fenster und öffnet sich deshalb erst am Ende des Bildaufbaus.
@@ -2525,16 +2527,29 @@ impl eframe::App for App {
                 });
             });
         }
-        if matches!(self.seite, Seite::Rechnung | Seite::Daten) {
-            egui::Panel::bottom("fuss").frame(leiste(pal(ui).card)).show(ui, |ui| match self.seite {
+        let seite = self.seite;
+        let mit_fuss = matches!(seite, Seite::Rechnung | Seite::Daten);
+        // Die Seite kommt vor der Fußzeile, so erreicht die Tabulatortaste erst die Felder und dann „Rechnung erstellen“.
+        let mut platz = ui.available_rect_before_wrap();
+        if mit_fuss {
+            platz.max.y -= self.fuss_hoehe;
+        }
+        let mut oben = ui.new_child(egui::UiBuilder::new().max_rect(platz));
+        let rand = if eng(&ctx) { step::S } else { step::L };
+        egui::CentralPanel::default().frame(leiste(pal(ui).back).inner_margin(rand)).show(&mut oben, |ui| {
+            self.inhalt(ui);
+        });
+        if mit_fuss {
+            let fuss = egui::Panel::bottom("fuss").frame(leiste(pal(ui).card)).show(ui, |ui| match seite {
                 Seite::Rechnung => self.fuss_rechnung(ui),
                 _ => self.fuss_daten(ui),
             });
+            let hoehe = fuss.response.rect.height();
+            if self.fuss_hoehe != hoehe {
+                self.fuss_hoehe = hoehe;
+                ctx.request_discard("Die Fußzeile ist anders hoch");
+            }
         }
-        let rand = if eng(&ctx) { step::S } else { step::L };
-        egui::CentralPanel::default().frame(leiste(pal(ui).back).inner_margin(rand)).show(ui, |ui| {
-            self.inhalt(ui);
-        });
         self.dialog(&ctx);
         self.update_fenster(&ctx);
         if std::mem::take(&mut self.ordner_waehlen) {
@@ -2608,6 +2623,7 @@ fn app_neu(ctx: &egui::Context, s: Stammdaten, liste: Vec<Eintrag>) -> App {
         status: String::new(),
         schliessen: false,
         ordner_waehlen: false,
+        fuss_hoehe: 0.0,
         blaettern: 0.0,
         update: rust_bausteine::update::Updater::new(PROGRAMM),
         logo: ctx.load_texture("logo", logo, Default::default()),
@@ -3290,5 +3306,23 @@ mod tests {
                 assert!(!breit || n.role() != egui::accesskit::Role::Label, "{:?} bei {groesse}", n.value());
             }
         }
+    }
+
+    #[test]
+    fn tabulatortaste_erreicht_die_felder_vor_der_fusszeile() {
+        let ctx = egui::Context::default();
+        aussehen(&ctx);
+        ctx.enable_accesskit();
+        let (s, _) = beispiel();
+        let gerichte = vec![Gericht { name: "Landgericht".into(), ..Default::default() }];
+        let mut app = app_neu(&ctx, Stammdaten { gerichte, ..s }, vec![]);
+        let mut folge: Vec<&str> = vec![];
+        for _ in 0..40 {
+            let alle = warte(&ctx, &mut app, HOCH, taste(egui::Key::Tab));
+            let fokus = ctx.read_response(ctx.memory(|m| m.focused()).unwrap()).unwrap().rect;
+            folge
+                .extend(["Empfänger suchen", "Rechnung erstellen"].iter().filter(|n| flaeche(&alle, n) == Some(fokus)));
+        }
+        assert_eq!(folge[..2], ["Empfänger suchen", "Rechnung erstellen"]);
     }
 }
