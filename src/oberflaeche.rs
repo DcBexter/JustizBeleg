@@ -2391,6 +2391,8 @@ impl App {
             self.wechseln(Danach::Neu(Gericht::default()));
         } else if self.seite == Seite::Rechnung && gedrueckt(Modifiers::COMMAND, Key::S) {
             self.erstellen(ctx);
+        } else if self.seite == Seite::Daten && gedrueckt(Modifiers::COMMAND, Key::S) {
+            self.daten_speichern(ctx);
         }
     }
 
@@ -3250,6 +3252,22 @@ mod tests {
         assert!(app.status.is_empty());
         app.dialog = None;
         assert_eq!(rot(&mut app), 5);
+    }
+
+    #[test]
+    fn strg_s_speichert_die_eigenen_angaben() {
+        let ctx = egui::Context::default();
+        let (s, _) = beispiel();
+        let mut app = app_neu(&ctx, s, vec![]);
+        app.seite = Seite::Daten;
+        app.s.name = "Erika Neu".into();
+        let mut ein = taste(egui::Key::S);
+        for e in &mut ein.events {
+            let egui::Event::Key { modifiers, .. } = e else { continue };
+            *modifiers = egui::Modifiers::COMMAND;
+        }
+        zeichne(&ctx, &mut app, HOCH, ein);
+        assert_eq!((app.status.as_str(), ablage::daten_laden().0.name.as_str()), ("Gespeichert.", "Erika Neu"));
     }
 
     fn klicke(ctx: &egui::Context, app: &mut App, groesse: egui::Vec2, name: &str) {
