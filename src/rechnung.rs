@@ -150,6 +150,9 @@ impl Fahrt {
 /// Euro je Kilometer mit dem eigenen Auto (§ 5 Abs. 2 Nr. 2 JVEG).
 const KILOMETERSATZ: &str = "0,42";
 
+/// Regelsatz der Umsatzsteuer in Prozent (§ 12 Abs. 1 UStG).
+const REGELSATZ: u32 = 19;
+
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Auslage {
@@ -211,8 +214,8 @@ impl Auslage {
     /// Enthaltene und berechnete USt (%). Nur bei anderen Auslagen frei wählbar.
     pub fn steuer(&self) -> (u32, u32) {
         match self.art {
-            Fahrt::Oeffentlich => (7, 19),
-            Fahrt::Pkw | Fahrt::Fahrrad => (0, 19),
+            Fahrt::Oeffentlich => (7, REGELSATZ),
+            Fahrt::Pkw | Fahrt::Fahrrad => (0, REGELSATZ),
             Fahrt::Andere => (self.enthalten, self.ust),
         }
     }
@@ -229,7 +232,7 @@ impl Default for Auslage {
             zeit: String::new(),
             preis: String::new(),
             enthalten: 7,
-            ust: 19,
+            ust: REGELSATZ,
         }
     }
 }
@@ -531,7 +534,7 @@ fn honorar(e: &Eingabe, tage: &mut Vec<NaiveDate>) -> Result<(Position, Zeit), S
         menge_text: format!("{} Std.", zeit_text(z.abgerechnet)),
         preis: satz,
         preis_je: if glatt { 1 } else { 60 },
-        ust: 19,
+        ust: REGELSATZ,
         netto: cent(min * satz / Decimal::from(60)),
     };
     Ok((position, z))
@@ -552,7 +555,7 @@ pub fn schreibgebuehr(zeichen: &str) -> Result<Position, String> {
         einheit: "C62",
         preis,
         preis_je: 1,
-        ust: 19,
+        ust: REGELSATZ,
         netto: cent(tausend * preis),
     })
 }
