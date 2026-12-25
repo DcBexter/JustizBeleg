@@ -24,4 +24,4 @@
 
 ## Für Entwickler
 
-- Neue Schalter `--version` und `--help`. Unbekannte Schalter enden mit einer Meldung statt mit einem Fenster.
+- Neue Schalter `--version` und `--help`. Unbekannte Schalter enden mit einer Meldung statt mit einem Fenster. Startet das Programm nicht, steht der Grund auch im Terminal.

@@ -111,6 +111,7 @@ fn main() {
             .set_title("JustizBeleg startet nicht")
             .set_description(f.to_string())
             .show();
-        std::process::exit(1);
+        // Ohne Bildschirm, etwa über SSH, erscheint auch das Meldungsfenster nicht.
+        ende(1, &format!("JustizBeleg startet nicht: {f}"));
     }
 }
