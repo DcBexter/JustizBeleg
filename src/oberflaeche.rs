@@ -2500,9 +2500,11 @@ impl App {
         let fokus = gezeichneter_fokus(&ctx).map_or(egui::Rect::NOTHING, |r| r.rect);
         if bild.state.clamped_offset().y + sicht.height() + 30.0 < bild.content_size.y {
             const TEXT: &str = "Weiter nach unten";
-            // Im engen Fenster verdeckt der Text zu viel.
+            // Ist wenig von der Seite zu sehen, verdeckt der Text zu viel.
             let (text, mitte, breite) = if eng(&ctx) {
                 (icon::ARROW_DOWN, sicht.right_bottom() - vec2(26.0, 26.0), 42.0)
+            } else if sicht.height() < 200.0 {
+                (icon::ARROW_DOWN, sicht.center_bottom() - vec2(0.0, 26.0), 42.0)
             } else {
                 (TEXT, sicht.center_bottom() - vec2(0.0, 26.0), 300.0)
             };
@@ -3268,6 +3270,21 @@ mod tests {
             }
         }
         assert!(da > 10 && weg > 0, "{da} mit, {weg} ohne");
+    }
+
+    #[test]
+    fn weiter_nach_unten_ist_klein_wenn_wenig_zu_sehen_ist() {
+        for (groesse, klein) in [(vec2(640.0, 480.0), true), (KLEIN, false)] {
+            let ctx = egui::Context::default();
+            aussehen(&ctx);
+            ctx.enable_accesskit();
+            let (s, e) = beispiel();
+            let mut app = app_neu(&ctx, s, vec![]);
+            app.e = e;
+            let alle = warte(&ctx, &mut app, groesse, Default::default());
+            let pfeil = flaeche(&alle, "Weiter nach unten").unwrap();
+            assert_eq!(pfeil.width() < 60.0, klein, "{groesse}: {pfeil:?}");
+        }
     }
 
     #[test]
