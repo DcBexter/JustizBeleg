@@ -6,7 +6,7 @@ use crate::update::PROGRAMM;
 use crate::{dateiname, speichern};
 use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Stroke, vec2};
-use rust_bausteine::look::{Pal, bold, button, danger_button, icon, icon_button, main_button, pal, step};
+use rust_bausteine::look::{Pal, bold, button, danger_button, icon, icon_button, main_button, menu_rows, pal, step};
 use rust_bausteine::settings::{self, Problem};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use std::collections::{BTreeMap, HashMap};
@@ -1465,15 +1465,17 @@ impl App {
             pal(ui).accent,
         );
         egui::Popup::menu(&r).show(|ui| {
-            if neue && ui.button("Erneut nach Updates suchen").clicked() {
-                self.update.look(&ctx);
-            }
-            if ui.button("Andere Version installieren …").clicked() {
-                self.update.list_versions(&ctx);
-            }
-            if ui.button("Was ist neu?").clicked() {
-                ctx.open_url(egui::OpenUrl::new_tab(format!("{}/releases", PROGRAMM.repo)));
-            }
+            menu_rows(ui, Some(r.rect), |ui| {
+                if neue && ui.button("Erneut nach Updates suchen").clicked() {
+                    self.update.look(&ctx);
+                }
+                if ui.button("Andere Version installieren …").clicked() {
+                    self.update.list_versions(&ctx);
+                }
+                if ui.button("Was ist neu?").clicked() {
+                    ctx.open_url(egui::OpenUrl::new_tab(format!("{}/releases", PROGRAMM.repo)));
+                }
+            })
         });
     }
 
