@@ -523,6 +523,9 @@ fn suchfeld(ui: &mut egui::Ui, suche: &mut String, hinweis: &str) {
     ui.add_space(step::S);
 }
 
+/// So hoch wird die Auswahlliste höchstens.
+const LISTE_HOCH: f32 = 340.0;
+
 /// Textfeld mit Auswahlliste, die beim Tippen kürzer wird. Die Eingabetaste nimmt den obersten Treffer.
 fn empfaenger_wahl(ui: &mut egui::Ui, suche: &mut String, alle: &[Gericht], wahl: &mut Gericht, streng: bool) {
     use egui::{Popup, PopupCloseBehavior, SetOpenCommand};
@@ -545,17 +548,26 @@ fn empfaenger_wahl(ui: &mut egui::Ui, suche: &mut String, alle: &[Gericht], wahl
     } else {
         None
     };
+    // Die Liste steht über oder unter dem Feld und wird bei wenig Platz kürzer. Sonst läge sie über dem Getippten.
+    let schirm = ui.ctx().content_rect();
+    let (oben, unten) = (r.rect.top() - schirm.top(), schirm.bottom() - r.rect.bottom());
+    let nach_unten = unten >= oben.min(160.0);
+    let hoehe = if nach_unten { unten } else { oben }.min(LISTE_HOCH);
+    let rand = egui::Frame::popup(ui.style()).total_margin().sum().y + step::S;
     let offen = Popup::from_response(&r)
         .id(r.id.with("liste"))
         .open_memory(befehl)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .align(if nach_unten { egui::RectAlign::BOTTOM_START } else { egui::RectAlign::TOP_START })
+        .align_alternatives(&[])
+        .gap(step::XS)
         .show(|ui| {
             ui.set_width(breite - ui.spacing().menu_margin.sum().x);
             let treffer = treffer(alle, suche, empfaenger_text);
             if treffer.is_empty() {
                 ui.label("Kein gespeicherter Empfänger passt dazu.");
             }
-            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(hoehe - rand).show(ui, |ui| {
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
                     for (_, g) in treffer {
                         if ui.selectable_label(g == wahl, format!("{} ({})", g.name, g.ort)).clicked() {
@@ -2276,6 +2288,8 @@ impl App {
             });
         // Nicht jeder achtet auf den Scrollbalken: Sagen, dass es weiter unten noch etwas gibt.
         let sicht = bild.inner_rect;
+        // Noch nicht gezeichnet ist hier der Pfeil selbst: Mit dem Fokus darauf bleibt er stehen.
+        let fokus = gezeichneter_fokus(&ctx).map_or(egui::Rect::NOTHING, |r| r.rect);
         if bild.state.clamped_offset().y + sicht.height() + 30.0 < bild.content_size.y {
             const TEXT: &str = "Weiter nach unten";
             // Im engen Fenster verdeckt der Text zu viel.
@@ -2285,6 +2299,10 @@ impl App {
                 (TEXT, sicht.center_bottom() - vec2(0.0, 26.0), 300.0)
             };
             let platz = egui::Rect::from_center_size(mitte, vec2(breite, 42.0));
+            // Wer gerade etwas eingibt, muss es sehen.
+            if platz.intersects(fokus) {
+                return;
+            }
             let pfeil = egui::Button::new(fett(text, 17.0).color(pal(ui).card)).fill(grau(ui)).corner_radius(21);
             let r = ui.put(platz, pfeil);
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, TEXT));
@@ -2892,12 +2910,6 @@ mod tests {
         aus.platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect()
     }
 
-    fn element<'a>(alle: &'a [egui::accesskit::Node], name: &str) -> &'a egui::accesskit::Node {
-        alle.iter()
-            .find(|n| n.label() == Some(name) || n.value() == Some(name))
-            .unwrap_or_else(|| panic!("{name} fehlt"))
-    }
-
     /// Kleinstes Fenster bei größter Schrift
     const ENG: egui::Vec2 = vec2(380.0, 260.0);
 
@@ -2911,10 +2923,10 @@ mod tests {
         app.e = e;
         (0..5).for_each(|_| _ = zeichne(&ctx, &mut app, ENG, Default::default()));
         let alle = elemente(zeichne(&ctx, &mut app, ENG, Default::default()));
-        let flaeche = |name| element(&alle, name).bounds().unwrap();
+        let flaeche = |name| flaeche(&alle, name).unwrap();
         let (betrag, knopf) = (flaeche("Rechnungsbetrag: 387,58 €"), flaeche("Rechnung erstellen"));
-        assert!(knopf.y1 <= ENG.y.into() && knopf.x1 <= ENG.x.into(), "{knopf:?}");
-        let formular = betrag.y0 - flaeche("Seiten").y1;
+        assert!(knopf.bottom() <= ENG.y && knopf.right() <= ENG.x, "{knopf:?}");
+        let formular = betrag.top() - flaeche("Seiten").bottom();
         assert!(formular > 110.0, "nur {formular} Punkte für das Formular");
     }
 
@@ -2931,5 +2943,60 @@ mod tests {
             let r = ctx.read_response(ctx.memory(|m| m.focused()).unwrap()).unwrap();
             assert!(r.interact_rect.width() > r.rect.width() - 1.0, "{i}: {:?} von {:?}", r.interact_rect, r.rect);
         }
+    }
+
+    fn flaeche(alle: &[egui::accesskit::Node], name: &str) -> Option<egui::Rect> {
+        let r = alle.iter().find(|n| n.label() == Some(name) || n.value() == Some(name))?.bounds()?;
+        Some(egui::Rect::from_min_max(egui::pos2(r.x0 as f32, r.y0 as f32), egui::pos2(r.x1 as f32, r.y1 as f32)))
+    }
+
+    /// Eine Eingabe im kleinsten Fenster, danach ein paar Bilder ohne, bis alles gerollt und aufgebaut ist.
+    fn im_kleinen_fenster(ctx: &egui::Context, app: &mut App, ein: egui::RawInput) -> Vec<egui::accesskit::Node> {
+        let groesse = vec2(760.0, 520.0);
+        zeichne(ctx, app, groesse, ein);
+        (0..20).for_each(|_| _ = zeichne(ctx, app, groesse, Default::default()));
+        elemente(zeichne(ctx, app, groesse, Default::default()))
+    }
+
+    #[test]
+    fn weiter_nach_unten_verdeckt_nicht_den_fokus() {
+        let ctx = egui::Context::default();
+        aussehen(&ctx);
+        ctx.enable_accesskit();
+        let (s, e) = beispiel();
+        let mut app = app_neu(&ctx, s, vec![]);
+        app.e = e;
+        let (mut da, mut weg) = (0, 0);
+        for i in 0..30 {
+            let alle = im_kleinen_fenster(&ctx, &mut app, taste(egui::Key::Tab));
+            let fokus = ctx.read_response(ctx.memory(|m| m.focused()).unwrap()).unwrap().rect;
+            match flaeche(&alle, "Weiter nach unten") {
+                Some(pfeil) => {
+                    da += 1;
+                    assert!(fokus == pfeil || !fokus.intersects(pfeil), "{i}: {fokus:?}");
+                }
+                None => weg += 1,
+            }
+        }
+        assert!(da > 10 && weg > 0, "{da} mit, {weg} ohne");
+    }
+
+    #[test]
+    fn empfaengerliste_verdeckt_nicht_das_suchfeld() {
+        use egui::{Event, Modifiers, PointerButton};
+        let ctx = egui::Context::default();
+        aussehen(&ctx);
+        ctx.enable_accesskit();
+        let (s, e) = beispiel();
+        let mut app = app_neu(&ctx, Stammdaten { gerichte: vec![e.gericht; 40], ..s }, vec![]);
+        let feld = flaeche(&im_kleinen_fenster(&ctx, &mut app, Default::default()), "Empfänger suchen").unwrap();
+        for pressed in [true, false] {
+            let (pos, button, modifiers) = (feld.center(), PointerButton::Primary, Modifiers::NONE);
+            let events = vec![Event::PointerMoved(pos), Event::PointerButton { pos, button, pressed, modifiers }];
+            im_kleinen_fenster(&ctx, &mut app, egui::RawInput { events, ..Default::default() });
+        }
+        let id = ctx.memory(|m| m.focused()).unwrap().with("liste");
+        let liste = ctx.memory(|m| m.area_rect(id)).expect("Liste ist nicht offen");
+        assert!(!liste.intersects(feld) && liste.height() > 150.0, "{liste:?} über {feld:?}");
     }
 }
