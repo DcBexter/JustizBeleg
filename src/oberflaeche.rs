@@ -2523,50 +2523,24 @@ fn app_laden(ctx: &egui::Context, bild: Option<PathBuf>) -> App {
     app
 }
 
-/// Gibt der Titelleiste die Farben des Programms, bevor das Fenster zu sehen ist. Danach bleibt sie in Windows
-/// manchmal halb dunkel.
-fn titelleiste(cc: &eframe::CreationContext<'_>) {
-    use winit::window::Theme;
-    let farben = match cc.egui_ctx.options(|o| o.theme_preference) {
-        egui::ThemePreference::Dark => Some(Theme::Dark),
-        egui::ThemePreference::Light => Some(Theme::Light),
-        egui::ThemePreference::System => None,
-    };
-    if let Some(fenster) = cc.winit_window() {
-        fenster.set_theme(farben);
-    }
-}
-
 pub fn starten(bild: Option<PathBuf>) -> eframe::Result {
-    let mut app: Option<eframe::AppCreator> = Some(Box::new(|cc| {
-        aussehen(&cc.egui_ctx);
-        let app = app_laden(&cc.egui_ctx, bild);
-        titelleiste(cc);
-        Ok(Box::new(app))
-    }));
-    let mut oeffnen = |renderer| {
-        let optionen = eframe::NativeOptions {
-            centered: true,
-            viewport: egui::ViewportBuilder::default()
-                .with_inner_size([1600.0, 900.0])
-                .with_min_inner_size([760.0, 520.0])
-                .with_icon(symbolbild())
-                .with_app_id("justizbeleg"),
-            renderer,
-            ..Default::default()
-        };
-        eframe::run_native(NAME, optionen, Box::new(|cc| app.take().ok_or("nur einmal geöffnet")?(cc)))
+    let optionen = || eframe::NativeOptions {
+        centered: true,
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1600.0, 900.0])
+            .with_min_inner_size([760.0, 520.0])
+            .with_icon(symbolbild())
+            .with_app_id("justizbeleg"),
+        ..Default::default()
     };
-    let ergebnis = oeffnen(eframe::Renderer::Glow);
-    // Ohne Grafiktreiber kann Windows nur OpenGL 1.1, aber DirectX 12 in Software.
-    #[cfg(windows)]
-    let ergebnis = match ergebnis {
-        Err(eframe::Error::OpenGL(_) | eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..)) => {
-            oeffnen(eframe::Renderer::Wgpu)
-        }
-        ergebnis => ergebnis,
-    };
-    ergebnis
+    rust_bausteine::window::run(
+        NAME,
+        optionen,
+        Box::new(|cc| {
+            aussehen(&cc.egui_ctx);
+            Ok(Box::new(app_laden(&cc.egui_ctx, bild)))
+        }),
+    )
 }
 
 #[cfg(test)]
