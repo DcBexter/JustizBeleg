@@ -1052,7 +1052,7 @@ impl App {
         if let Err(f) = ablage::daten_speichern(&self.s) {
             self.fehler(
                 "Speichern hat nicht geklappt",
-                format!("Die eigenen Angaben konnten nicht gespeichert werden: {f}"),
+                format!("Die eigenen Angaben konnten nicht gespeichert werden. {f}"),
             );
         }
     }
@@ -1192,7 +1192,7 @@ impl App {
                     Ok(()) => self.zeige(Dialog::Fertig(e.nummer.trim().into(), dateien)),
                     Err(f) => self.fehler(
                         "Hinweis",
-                        format!("Die Rechnung ist fertig, lässt sich später aber nicht ändern: {f}"),
+                        format!("Die Rechnung ist fertig, lässt sich später aber nicht ändern. {f}"),
                     ),
                 }
             }
@@ -1208,7 +1208,7 @@ impl App {
                 if self.e == self.stand {
                     self.entwurf_loeschen();
                 } else if let Err(f) = ablage::entwurf_speichern(&self.e, &self.vorhanden) {
-                    return self.fehler("Update nicht installiert", format!("Die angefangene Rechnung ließ sich nicht zwischenspeichern. Bitte vorher fertigstellen. ({f})"));
+                    return self.fehler("Update nicht installiert", format!("Die angefangene Rechnung ließ sich nicht zwischenspeichern. Bitte vorher fertigstellen.\n\n{f}"));
                 }
                 self.entwurf = self.e != self.stand;
                 self.daten_sichern();

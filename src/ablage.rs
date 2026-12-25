@@ -191,16 +191,16 @@ pub fn daten_laden() -> (Stammdaten, Option<String>) {
     laden(&datei())
 }
 
-pub fn daten_speichern(s: &Stammdaten) -> std::io::Result<()> {
-    settings::save(&datei(), s)
+pub fn daten_speichern(s: &Stammdaten) -> Result<(), String> {
+    settings::save(&datei(), s).map_err(grund)
 }
 
-pub fn eingabe_speichern(e: &Eingabe) -> std::io::Result<()> {
-    settings::save(&eingabe_datei(&dateiname(&e.nummer)), e)
+pub fn eingabe_speichern(e: &Eingabe) -> Result<(), String> {
+    settings::save(&eingabe_datei(&dateiname(&e.nummer)), e).map_err(grund)
 }
 
-pub fn entwurf_speichern(e: &Eingabe, vorhanden: &Option<PathBuf>) -> std::io::Result<()> {
-    settings::save(&entwurf_datei(), &(e, vorhanden))
+pub fn entwurf_speichern(e: &Eingabe, vorhanden: &Option<PathBuf>) -> Result<(), String> {
+    settings::save(&entwurf_datei(), &(e, vorhanden)).map_err(grund)
 }
 
 /// Eine angefangene Rechnung mit dem PDF, das sie ersetzen soll.
@@ -240,11 +240,35 @@ fn laden(p: &Path) -> (Stammdaten, Option<String>) {
     }
 }
 
+/// Häufige Ursachen auf Deutsch, der Text des Systems steht dahinter: Er ist oft englisch, hilft aber bei der Suche.
+fn grund(f: std::io::Error) -> String {
+    let text = match f.kind() {
+        // Auch für eine Datei, die in einem anderen Programm offen ist, meldet Windows beim Ersetzen fehlenden Zugriff.
+        ErrorKind::PermissionDenied => {
+            "Kein Zugriff. Ist die Datei noch in einem anderen Programm geöffnet, bitte dort schließen. Sonst fehlt die Erlaubnis für diesen Ordner."
+        }
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "Der Speicherplatz reicht nicht aus.",
+        ErrorKind::ReadOnlyFilesystem => "Das Laufwerk ist schreibgeschützt.",
+        ErrorKind::NotFound => "Der Ordner oder das Laufwerk ist nicht erreichbar.",
+        // So meldet es `settings::write`.
+        ErrorKind::Other if f.raw_os_error().is_none() => {
+            "Die Datei ließ sich vorher nicht lesen und bleibt deshalb unverändert. Bitte das Programm neu starten."
+        }
+        // 32 und 33: von einem anderen Programm gesperrt
+        _ if cfg!(windows) && matches!(f.raw_os_error(), Some(32 | 33)) => {
+            "Die Datei ist noch in einem anderen Programm geöffnet. Bitte dort schließen."
+        }
+        _ => return format!("Technischer Grund: {f}"),
+    };
+    format!("{text} (Technischer Grund: {f})")
+}
+
 fn nicht_lesbar(was: &str, problem: Problem) -> String {
     match problem {
         Problem::Damaged { kept } => format!("{was} waren nicht lesbar und liegen jetzt in {}.", kept.display()),
         Problem::Unreadable(f) => format!(
-            "{was} lassen sich gerade nicht öffnen und bleiben unverändert. Bitte das Programm schließen und neu starten.\n\n{f}"
+            "{was} lassen sich gerade nicht öffnen und bleiben unverändert. Bitte das Programm schließen und neu starten.\n\n{}",
+            grund(f)
         ),
     }
 }
@@ -289,7 +313,7 @@ pub fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> 
         dateien.push((xml_datei.clone(), xml(s, e, &r).into_bytes()));
     }
     std::fs::create_dir_all(ordner)
-        .map_err(|f| format!("Ordner {} lässt sich nicht anlegen: {f}", ordner.display()))?;
+        .map_err(|f| format!("Der Ordner {} lässt sich nicht anlegen. {}", ordner.display(), grund(f)))?;
     if !ersetzen && let Some((p, _)) = dateien.iter().find(|(p, _)| p.exists()) {
         return Err(format!(
             "{} gibt es schon. Bitte eine neue Rechnungsnummer wählen oder die Rechnung unter „Meine Rechnungen“ ändern.",
@@ -304,7 +328,7 @@ pub fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> 
             for p in neu {
                 let _ = std::fs::remove_file(p);
             }
-            return Err(format!("{} lässt sich nicht speichern. Ist die Datei noch geöffnet? ({f})", p.display()));
+            return Err(format!("{} lässt sich nicht speichern. {}", p.display(), grund(f)));
         }
         if !vorher_da {
             neu.push(p);
@@ -312,8 +336,9 @@ pub fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> 
     }
     if ersetzen && !ist_xrechnung(e) && xml_datei.exists() {
         // Sonst läge neben dem neuen PDF noch das XML mit den alten Angaben.
-        std::fs::remove_file(&xml_datei)
-            .map_err(|f| format!("{} ist veraltet, lässt sich aber nicht löschen: {f}", xml_datei.display()))?;
+        std::fs::remove_file(&xml_datei).map_err(|f| {
+            format!("{} ist veraltet, lässt sich aber nicht löschen. {}", xml_datei.display(), grund(f))
+        })?;
     }
     Ok(dateien.into_iter().map(|(p, _)| p).collect())
 }
@@ -455,6 +480,31 @@ mod tests {
         let (liste, neu) = liste_laden(&ordner, &eingaben, liste);
         assert!(neu);
         assert_eq!(zeigt(&liste), [("Fremd".into(), nr("2027-0099")), ("R_2".into(), nr("2027-0099"))]);
+        std::fs::remove_dir_all(&ordner).unwrap();
+    }
+
+    #[test]
+    fn speicherfehler_auf_deutsch() {
+        let ordner = std::env::temp_dir().join(format!("justizbeleg-fehler-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ordner);
+        // Ein Ordner an der Stelle der Datei lässt sich nicht lesen, danach verweigert die Bibliothek das Speichern.
+        std::fs::create_dir_all(&ordner).unwrap();
+        assert!(matches!(settings::load::<Eingabe>(&ordner), Err(Problem::Unreadable(_))));
+        let text = grund(settings::write(&ordner, b"").unwrap_err());
+        assert!(text.contains("vorher nicht lesen") && text.contains("could not be read"), "{text}");
+        let voll = grund(ErrorKind::StorageFull.into());
+        assert!(voll.starts_with("Der Speicherplatz reicht nicht aus. (Technischer Grund: "), "{voll}");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let (s, e) = beispiel();
+            let pdf = speichern(&ordner, &s, &e, false).unwrap().remove(0);
+            // Wie Adobe Reader: Andere dürfen lesen, aber nicht ersetzen.
+            let offen = std::fs::OpenOptions::new().read(true).share_mode(1).open(&pdf).unwrap();
+            let text = speichern(&ordner, &s, &e, true).unwrap_err();
+            drop(offen);
+            assert!(text.contains("in einem anderen Programm geöffnet"), "{text}");
+        }
         std::fs::remove_dir_all(&ordner).unwrap();
     }
 
