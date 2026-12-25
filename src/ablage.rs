@@ -97,10 +97,10 @@ pub const MONATE: [&str; 12] = [
 
 fn datei() -> PathBuf {
     let ordner = std::env::var_os("JUSTIZBELEG_DATEN").map(PathBuf::from).or_else(|| {
-        if cfg!(test) {
-            // Tests dürfen nie an die echten Daten.
-            return Some(std::env::temp_dir().join(format!("justizbeleg-daten-{}", std::process::id())));
-        }
+        // Tests dürfen nie an die echten Daten.
+        #[cfg(test)]
+        return Some(tests::datenordner());
+        #[cfg(not(test))]
         dirs::config_dir().map(|d| d.join(PROGRAMM.name))
     });
     ordner.unwrap_or_default().join("daten.json")
@@ -381,6 +381,26 @@ pub fn statistik(liste: &[(usize, &Eintrag)], nach_jahren: bool) -> Statistik {
 mod tests {
     use super::*;
     use crate::rechnung::beispiel;
+
+    /// Ein Ordner je Test, denn jeder läuft in einem eigenen Faden. Danach ist er wieder weg.
+    pub fn datenordner() -> PathBuf {
+        struct Ordner(PathBuf);
+        impl Drop for Ordner {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        thread_local! {
+            static ORDNER: Ordner = {
+                let name = format!("justizbeleg-daten-{}-{:?}", std::process::id(), std::thread::current().id());
+                let ordner = std::env::temp_dir().join(name);
+                // Von einem abgebrochenen Lauf mit derselben Prozessnummer
+                let _ = std::fs::remove_dir_all(&ordner);
+                Ordner(ordner)
+            };
+        }
+        ORDNER.with(|o| o.0.clone())
+    }
 
     #[test]
     fn beschaedigte_angaben_bleiben_erhalten() {
