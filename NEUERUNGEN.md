@@ -1,3 +1,13 @@
+## Neu in 1.12.0
+
+- **Linux:** Das Programm läuft jetzt auch auf Red Hat Enterprise Linux, AlmaLinux und Rocky Linux ab Version 9.
+- Kleine Verbesserungen im Hintergrund
+
+## New in 1.12.0
+
+- **Linux:** The program now also runs on Red Hat Enterprise Linux, AlmaLinux and Rocky Linux from version 9 on.
+- Small improvements behind the scenes
+
 ## Neu in 1.11.0
 
 - **Menüband:** Die geöffnete Seite und die Schaltfläche, die mit der Tastatur ausgewählt ist, sind deutlicher zu erkennen.
