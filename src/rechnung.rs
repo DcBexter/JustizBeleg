@@ -727,23 +727,49 @@ pub fn telefon_ok(s: &str) -> bool {
     s.chars().filter(char::is_ascii_digit).count() >= 3
 }
 
-/// Alles, was außer den Beträgen für eine gültige E-Rechnung fehlt oder falsch ist.
-pub fn maengel(s: &Stammdaten, e: &Eingabe) -> Vec<String> {
+/// Was unter „Meine Daten“ für eine gültige E-Rechnung fehlt oder falsch ist.
+pub fn maengel_daten(s: &Stammdaten) -> Vec<String> {
     let mut m = vec![];
-    let g = &e.gericht;
     for (wert, was) in [
-        (&s.name, "Meine Daten: Name"),
-        (&s.strasse, "Meine Daten: Straße"),
-        (&s.plz, "Meine Daten: PLZ"),
-        (&s.ort, "Meine Daten: Ort"),
-        (&s.telefon, "Meine Daten: Telefon"),
-        (&s.email, "Meine Daten: E-Mail"),
-        (&s.iban, "Meine Daten: IBAN"),
-        (&e.nummer, "Rechnungsnummer"),
+        (&s.name, "Name"),
+        (&s.strasse, "Straße"),
+        (&s.plz, "PLZ"),
+        (&s.ort, "Ort"),
+        (&s.telefon, "Telefon"),
+        (&s.email, "E-Mail"),
+        (&s.iban, "IBAN"),
     ] {
         if wert.trim().is_empty() {
             m.push(format!("{was} fehlt"));
         }
+    }
+    if s.steuernummer.trim().is_empty() && s.ust_id.trim().is_empty() {
+        m.push("Steuernummer oder USt-IdNr. fehlt".into());
+    }
+    if !s.ust_id.trim().is_empty() && !ust_id_ok(&s.ust_id) {
+        m.push("Die USt-IdNr. ist ungültig (Beispiel: DE123456789)".into());
+    }
+    if !s.iban.trim().is_empty() && !iban_ok(&s.iban) {
+        m.push("Die IBAN enthält einen Tippfehler".into());
+    }
+    if !s.email.trim().is_empty() && !mail_ok(&s.email) {
+        m.push("Die E-Mail-Adresse ist ungültig".into());
+    }
+    if !s.telefon.trim().is_empty() && !telefon_ok(&s.telefon) {
+        m.push("Die Telefonnummer ist ungültig".into());
+    }
+    if s.zahlungsziel.trim().parse::<u16>().is_err() {
+        m.push("Zahlungsziel bitte als ganze Tage eingeben".into());
+    }
+    m
+}
+
+/// Alles, was außer den Beträgen für eine gültige E-Rechnung fehlt oder falsch ist.
+pub fn maengel(s: &Stammdaten, e: &Eingabe) -> Vec<String> {
+    let mut m: Vec<String> = maengel_daten(s).into_iter().map(|m| format!("Meine Daten: {m}")).collect();
+    let g = &e.gericht;
+    if e.nummer.trim().is_empty() {
+        m.push("Rechnungsnummer fehlt".into());
     }
     if !g.vollstaendig() {
         m.push("Bitte einen Empfänger mit vollständiger Anschrift auswählen".into());
@@ -756,24 +782,6 @@ pub fn maengel(s: &Stammdaten, e: &Eingabe) -> Vec<String> {
     }
     if e.jveg && e.aktenzeichen.trim().is_empty() {
         m.push("Aktenzeichen fehlt".into());
-    }
-    if s.steuernummer.trim().is_empty() && s.ust_id.trim().is_empty() {
-        m.push("Meine Daten: Steuernummer oder USt-IdNr. fehlt".into());
-    }
-    if !s.ust_id.trim().is_empty() && !ust_id_ok(&s.ust_id) {
-        m.push("Meine Daten: Die USt-IdNr. ist ungültig (Beispiel: DE123456789)".into());
-    }
-    if !s.iban.trim().is_empty() && !iban_ok(&s.iban) {
-        m.push("Meine Daten: Die IBAN enthält einen Tippfehler".into());
-    }
-    if !s.email.trim().is_empty() && !mail_ok(&s.email) {
-        m.push("Meine Daten: Die E-Mail-Adresse ist ungültig".into());
-    }
-    if !s.telefon.trim().is_empty() && !telefon_ok(&s.telefon) {
-        m.push("Meine Daten: Die Telefonnummer ist ungültig".into());
-    }
-    if s.zahlungsziel.trim().parse::<u16>().is_err() {
-        m.push("Meine Daten: Zahlungsziel bitte als ganze Tage eingeben".into());
     }
     if !g.leitweg_id.trim().is_empty() && !leitweg_ok(&g.leitweg_id) {
         m.push("Empfänger: Die Leitweg-ID enthält einen Tippfehler (Prüfziffer stimmt nicht)".into());

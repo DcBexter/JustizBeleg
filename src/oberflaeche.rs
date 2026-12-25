@@ -1,7 +1,7 @@
 use crate::ablage::{self, Eintrag, FREMD, MONATE, Summe, freie_nummer, statistik};
 use crate::rechnung::{
     ARTEN, Auslage, Eingabe, Fahrt, Gericht, Stammdaten, Termin, berechne, datum, datum_text, euro, heute, iban_ok,
-    leitweg_ok, maengel, mail_ok, minuten, schreibgebuehr, telefon_ok, zahl, zeit_text,
+    leitweg_ok, maengel, maengel_daten, mail_ok, minuten, schreibgebuehr, telefon_ok, ust_id_ok, zahl, zeit_text,
 };
 use crate::update::PROGRAMM;
 use chrono::{Datelike, NaiveDate};
@@ -34,7 +34,8 @@ enum Danach {
 }
 
 enum Dialog {
-    Hinweis(String, Vec<String>),
+    /// Titel, Texte, mit Knopf „Zu Meine Daten“
+    Hinweis(String, Vec<String>, bool),
     /// Nummer und Dateien der gerade erstellten Rechnung, das PDF zuerst.
     Fertig(String, Vec<PathBuf>),
     Ersetzen,
@@ -57,6 +58,8 @@ struct App {
     seite: Seite,
     /// Leere Pflichtfelder rot zeigen
     streng: bool,
+    /// Dasselbe nur unter „Meine Daten“, nach dem Speichern dort
+    daten_streng: bool,
     /// Schritt der Einrichtung
     schritt: usize,
     /// PDF der Rechnung im Formular, falls es sie schon gibt. Speichern ersetzt sie dann.
@@ -267,6 +270,11 @@ fn zeile(ui: &mut egui::Ui, name: &str, wert: &mut String, hinweis: &str, breite
 /// Fehlertext, sofern überhaupt etwas eingetragen ist. Leere Felder meldet erst „Rechnung erstellen“.
 fn falsch<T>(wert: &str, pruefe: impl FnOnce(&str) -> Result<T, String>) -> Option<String> {
     if wert.trim().is_empty() { None } else { pruefe(wert).err() }
+}
+
+/// Wie `falsch`, für Prüfungen ohne eigenen Text.
+fn ungueltig(wert: &str, ok: fn(&str) -> bool, text: &str) -> Option<String> {
+    falsch(wert, |w| if ok(w) { Ok(()) } else { Err(text.into()) })
 }
 
 const FEHLT: &str = "Bitte ausfüllen";
@@ -627,11 +635,11 @@ fn anschrift_karte(ui: &mut egui::Ui, s: &mut Stammdaten, streng: bool) {
             zeile(ui, "Postleitzahl", &mut s.plz, "", 100.0, f);
             let f = pflicht(&s.ort);
             zeile(ui, "Ort", &mut s.ort, "", 420.0, f);
-            let f = pflicht(&s.telefon)
-                .or((streng && !telefon_ok(&s.telefon)).then(|| "Diese Telefonnummer ist zu kurz".into()));
+            let f = ungueltig(&s.telefon, telefon_ok, "Diese Telefonnummer ist zu kurz");
+            let f = fehlt(streng, &s.telefon, f);
             zeile(ui, "Telefon", &mut s.telefon, "", 420.0, f);
-            let f = pflicht(&s.email)
-                .or((streng && !mail_ok(&s.email)).then(|| "Diese E-Mail-Adresse ist nicht vollständig".into()));
+            let f = ungueltig(&s.email, mail_ok, "Diese E-Mail-Adresse ist nicht vollständig");
+            let f = fehlt(streng, &s.email, f);
             zeile(ui, "E-Mail", &mut s.email, "", 420.0, f);
         });
     });
@@ -645,15 +653,14 @@ fn steuer_karte(ui: &mut egui::Ui, s: &mut Stammdaten, streng: bool) {
             let f = (streng && s.steuernummer.trim().is_empty() && s.ust_id.trim().is_empty())
                 .then(|| "Bitte eine der beiden Nummern eintragen".to_string());
             zeile(ui, "Steuernummer", &mut s.steuernummer, "", 260.0, f.clone());
+            let f = f.or(ungueltig(
+                &s.ust_id,
+                ust_id_ok,
+                "Die USt-IdNr. beginnt mit dem Land, für Deutschland DE und neun Ziffern.",
+            ));
             zeile(ui, "USt-IdNr.", &mut s.ust_id, "DE…", 260.0, f);
-            let f = falsch(&s.iban, |i| {
-                if iban_ok(i) {
-                    Ok(())
-                } else {
-                    Err("Die IBAN ist noch nicht vollständig oder enthält einen Tippfehler.".into())
-                }
-            });
-            let f = fehlt(streng, &s.iban, f);
+            let text = "Die IBAN ist noch nicht vollständig oder enthält einen Tippfehler.";
+            let f = fehlt(streng, &s.iban, ungueltig(&s.iban, iban_ok, text));
             zeile(ui, "IBAN", &mut s.iban, "DE…", 320.0, f);
         });
     });
@@ -965,6 +972,19 @@ fn schreibgebuehr_feld(ui: &mut egui::Ui, zeichen: &mut String) {
     fehlertext(ui, f);
 }
 
+/// Was unter „Meine Daten“ noch fehlt oder falsch ist, auch bei den Stundensätzen.
+fn daten_fehler(s: &Stammdaten) -> Vec<String> {
+    let anderer = ("Stundensatz", &s.stundensatz);
+    let saetze: &[_] = if s.ohne_jveg {
+        &[anderer]
+    } else {
+        &[("Stundensatz M2", &s.satz_m2), ("Stundensatz M3", &s.satz_m3), anderer]
+    };
+    let mut m = maengel_daten(s);
+    m.extend(saetze.iter().filter_map(|(name, satz)| Some(format!("{name}: {}", falsch(satz, zahl)?))));
+    m
+}
+
 /// Was beim Empfänger noch fehlt oder falsch ist.
 fn empfaenger_fehler(g: &Gericht) -> Vec<String> {
     let mut fehler: Vec<String> = [
@@ -1099,7 +1119,7 @@ impl App {
     }
 
     fn fehler(&mut self, titel: &str, text: String) {
-        self.zeige(Dialog::Hinweis(titel.into(), vec![text]));
+        self.zeige(Dialog::Hinweis(titel.into(), vec![text], false));
     }
 
     fn daten_sichern(&mut self) {
@@ -1216,7 +1236,8 @@ impl App {
         if !m.is_empty() {
             self.streng = true;
             ctx.data_mut(|d| d.insert_temp(sprung_id(), true));
-            return self.zeige(Dialog::Hinweis("Es fehlt noch etwas".into(), m));
+            let daten = !maengel_daten(&self.s).is_empty();
+            return self.zeige(Dialog::Hinweis("Es fehlt noch etwas".into(), m, daten));
         }
         if self.vorhanden.is_some() || ablage::nur_eingaben_vorhanden(&self.s, &self.e.nummer) {
             self.zeige(Dialog::Ersetzen)
@@ -1688,9 +1709,10 @@ impl App {
     }
 
     fn seite_daten(&mut self, ui: &mut egui::Ui) {
-        anschrift_karte(ui, &mut self.s, self.streng);
-        steuer_karte(ui, &mut self.s, self.streng);
-        abrechnung_karte(ui, &mut self.s, self.streng);
+        let streng = self.streng || self.daten_streng;
+        anschrift_karte(ui, &mut self.s, streng);
+        steuer_karte(ui, &mut self.s, streng);
+        abrechnung_karte(ui, &mut self.s, streng);
         self.ordner_waehlen |= ordner_karte(ui, &self.s);
         darstellung_karte(ui, &mut self.s);
         ui.add_space(step::S);
@@ -1790,10 +1812,7 @@ impl App {
     }
 
     fn schritt_fertig(&mut self, ui: &mut egui::Ui) {
-        let fehlt: Vec<String> = maengel(&self.s, &self.e)
-            .into_iter()
-            .filter_map(|m| m.strip_prefix("Meine Daten: ").map(String::from))
-            .collect();
+        let fehlt = daten_fehler(&self.s);
         karte(ui, if fehlt.is_empty() { "Alles bereit" } else { "Fast fertig" }, |ui| {
             if fehlt.is_empty() {
                 ui.horizontal(|ui| {
@@ -1934,9 +1953,7 @@ impl App {
     fn fuss_daten(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if main_button(ui, "Speichern").clicked() {
-                self.daten_uebernehmen();
-                self.status = "Gespeichert.".into();
-                self.daten_sichern();
+                self.daten_speichern(ui.ctx());
             }
             if button(ui, "Weiter zur Rechnung").clicked() {
                 self.gehe_zu(Seite::Rechnung);
@@ -1947,10 +1964,27 @@ impl App {
         });
     }
 
+    fn daten_speichern(&mut self, ctx: &egui::Context) {
+        self.daten_uebernehmen();
+        self.status.clear();
+        self.daten_sichern();
+        if self.dialog.is_some() {
+            return;
+        }
+        let m = daten_fehler(&self.s);
+        if m.is_empty() {
+            self.status = "Gespeichert.".into();
+            return;
+        }
+        self.daten_streng = true;
+        ctx.data_mut(|d| d.insert_temp(sprung_id(), true));
+        self.zeige(Dialog::Hinweis("Gespeichert, aber es fehlt noch etwas".into(), m, false));
+    }
+
     /// Zeigt den Inhalt des Dialogs. `false` schließt ihn.
     fn dialog_inhalt(&mut self, ui: &mut egui::Ui, d: &mut Dialog, neu: bool) -> bool {
         match d {
-            Dialog::Hinweis(titel, texte) => self.dialog_hinweis(ui, titel, texte, neu),
+            Dialog::Hinweis(titel, texte, daten) => self.dialog_hinweis(ui, titel, texte, *daten, neu),
             Dialog::Fertig(nummer, dateien) => self.dialog_fertig(ui, nummer, dateien, neu),
             Dialog::Ersetzen => self.dialog_ersetzen(ui, neu),
             Dialog::Verwerfen(ziel) => self.dialog_verwerfen(ui, ziel, neu),
@@ -1963,7 +1997,7 @@ impl App {
         }
     }
 
-    fn dialog_hinweis(&mut self, ui: &mut egui::Ui, titel: &str, texte: &[String], neu: bool) -> bool {
+    fn dialog_hinweis(&mut self, ui: &mut egui::Ui, titel: &str, texte: &[String], daten: bool, neu: bool) -> bool {
         let mut offen = true;
         dialog_kopf(ui, icon::WARNING_CIRCLE, |p| p.danger, titel);
         for t in texte.iter() {
@@ -1973,10 +2007,7 @@ impl App {
             if haupt(ui, "OK", neu) {
                 offen = false;
             }
-            if texte.iter().any(|t| t.starts_with("Meine Daten"))
-                && self.seite != Seite::Daten
-                && button(ui, "Zu „Meine Daten“").clicked()
-            {
+            if daten && button(ui, "Zu „Meine Daten“").clicked() {
                 self.gehe_zu(Seite::Daten);
                 offen = false;
             }
@@ -2129,9 +2160,8 @@ impl App {
             zeile(ui, "Postleitzahl", &mut g.plz, "", 100.0, f);
             let f = pflicht(&g.ort);
             zeile(ui, "Ort", &mut g.ort, "", 400.0, f);
-            let f = falsch(&g.leitweg_id, |l| {
-                if leitweg_ok(l) { Ok(()) } else { Err("Noch nicht vollständig oder ein Tippfehler".into()) }
-            });
+
+            let f = ungueltig(&g.leitweg_id, leitweg_ok, "Noch nicht vollständig oder ein Tippfehler");
             zeile(ui, "Leitweg-ID (freiwillig)", &mut g.leitweg_id, "", 400.0, f);
         });
         hinweis(ui, "Geschäftsstelle oder Straße: Eines von beiden genügt.");
@@ -2475,6 +2505,7 @@ fn app_neu(ctx: &egui::Context, s: Stammdaten, liste: Vec<Eintrag>) -> App {
         e,
         seite: if s.eingerichtet || !s.name.is_empty() { Seite::Rechnung } else { Seite::Einrichtung },
         streng: false,
+        daten_streng: false,
         schritt: 0,
         vorhanden: None,
         entwurf: false,
@@ -2522,7 +2553,7 @@ fn app_laden(ctx: &egui::Context, bild: Option<PathBuf>) -> App {
         app.update.start(ctx, &app.s.update);
     }
     if !hinweise.is_empty() {
-        app.zeige(Dialog::Hinweis("Gespeicherte Angaben nicht lesbar".into(), hinweise));
+        app.zeige(Dialog::Hinweis("Gespeicherte Angaben nicht lesbar".into(), hinweise, false));
     }
     app
 }
@@ -3054,5 +3085,33 @@ mod tests {
                 "„{grund}“ fehlt als Text"
             );
         }
+    }
+
+    #[test]
+    fn falsche_eigene_angaben_werden_beim_speichern_genannt() {
+        let ctx = egui::Context::default();
+        aussehen(&ctx);
+        ctx.enable_accesskit();
+        let (s, _) = beispiel();
+        let mut app = app_neu(&ctx, s, vec![]);
+        app.seite = Seite::Daten;
+        app.daten_speichern(&ctx);
+        assert!(app.dialog.is_none() && app.status == "Gespeichert.");
+        app.s.plz.clear();
+        app.s.satz_m2 = "98.00".into();
+        (app.s.email, app.s.ust_id, app.s.telefon) = ("erika".into(), "123456789".into(), "1".into());
+        let hoch = vec2(1600.0, 3000.0);
+        let rot = |app: &mut App| {
+            (0..3).for_each(|_| _ = zeichne(&ctx, app, hoch, Default::default()));
+            let alle = elemente(zeichne(&ctx, app, hoch, Default::default()));
+            alle.iter().filter(|n| n.invalid().is_some()).count()
+        };
+        // Leere Felder werden erst nach dem Speichern rot.
+        assert_eq!(rot(&mut app), 4);
+        app.daten_speichern(&ctx);
+        assert!(matches!(&app.dialog, Some(Dialog::Hinweis(_, m, false)) if m.len() == 5));
+        assert!(app.status.is_empty());
+        app.dialog = None;
+        assert_eq!(rot(&mut app), 5);
     }
 }
