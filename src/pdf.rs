@@ -25,6 +25,15 @@ const LINKS: f32 = 62.0;
 const RECHTS: f32 = 540.0;
 const UNTEN: f32 = 775.0;
 
+/// Spalten der Tabellen. Zahlen stehen rechtsbündig, dort ist es der rechte Rand.
+const TAETIGKEIT: f32 = 125.0;
+const MENGE: f32 = 355.0;
+const EINZELPREIS: f32 = 430.0;
+const UST: f32 = 465.0;
+/// Rechte Hälfte: Rechnungsdaten und Summen. Links davon darf Text `HALBE_BREITE` breit sein.
+const RECHTE_HAELFTE: f32 = 320.0;
+const HALBE_BREITE: f32 = 230.0;
+
 enum Element {
     Text { x: f32, y: f32, gr: f32, fett: bool, text: String },
     Linie { y: f32 },
@@ -101,9 +110,9 @@ impl Blatt {
 
 fn posten_kopf(b: &mut Blatt) {
     b.text(LINKS, 9.0, true, "Leistung");
-    b.rechts(355.0, 9.0, true, "Menge");
-    b.rechts(430.0, 9.0, true, "Einzelpreis");
-    b.rechts(465.0, 9.0, true, "USt");
+    b.rechts(MENGE, 9.0, true, "Menge");
+    b.rechts(EINZELPREIS, 9.0, true, "Einzelpreis");
+    b.rechts(UST, 9.0, true, "USt");
     b.rechts(RECHTS, 9.0, true, "Netto");
     b.y += 5.0;
     b.linie();
@@ -114,7 +123,7 @@ fn zeiten_kopf(b: &mut Blatt, ein_tag: bool) {
     if !ein_tag {
         b.text(LINKS, 9.0, true, "Datum");
     }
-    b.text(if ein_tag { LINKS } else { 125.0 }, 9.0, true, "Tätigkeit");
+    b.text(if ein_tag { LINKS } else { TAETIGKEIT }, 9.0, true, "Tätigkeit");
     b.rechts(RECHTS, 9.0, true, "Std.:Min.");
     b.y += 5.0;
     b.linie();
@@ -143,7 +152,7 @@ fn kopf(b: &mut Blatt, s: &Stammdaten, e: &Eingabe, r: &Rechnung) {
     b.y = 140.0;
     b.text(LINKS, 7.0, false, &format!("{} · {} · {} {}", s.name.trim(), s.strasse.trim(), s.plz.trim(), s.ort.trim()));
     b.y = 158.0;
-    for zeile in b.umbruch(&g.name, 11.0, false, 230.0) {
+    for zeile in b.umbruch(&g.name, 11.0, false, HALBE_BREITE) {
         b.text(LINKS, 11.0, false, &zeile);
         b.y += 14.0;
     }
@@ -174,7 +183,7 @@ fn kopf(b: &mut Blatt, s: &Stammdaten, e: &Eingabe, r: &Rechnung) {
     }
     b.y = 158.0;
     for (k, v) in daten {
-        b.text(320.0, 9.0, false, k);
+        b.text(RECHTE_HAELFTE, 9.0, false, k);
         for zeile in b.umbruch(&v, 9.0, false, 130.0) {
             b.text(410.0, 9.0, false, &zeile);
             b.y += 13.0;
@@ -204,7 +213,7 @@ fn kopf(b: &mut Blatt, s: &Stammdaten, e: &Eingabe, r: &Rechnung) {
 fn zeitaufstellung(b: &mut Blatt, e: &Eingabe, z: Zeit) -> Result<(), String> {
     // Ein gemeinsames Datum steht in der Überschrift statt in jeder Zeile.
     let ein_tag = e.jveg || e.ein_tag();
-    let links = if ein_tag { LINKS } else { 125.0 };
+    let links = if ein_tag { LINKS } else { TAETIGKEIT };
     let titel = match e.termine.first() {
         Some(t) if !e.jveg && ein_tag => format!("Tätigkeiten am {}", datum_text(datum(&t.datum)?)),
         _ => "Tätigkeiten und Zeitaufwand".into(),
@@ -212,20 +221,15 @@ fn zeitaufstellung(b: &mut Blatt, e: &Eingabe, z: Zeit) -> Result<(), String> {
     b.text(LINKS, 11.0, true, &titel);
     b.y += 18.0;
     zeiten_kopf(b, ein_tag);
-    let mut zeiten = vec![];
     for t in &e.termine {
-        let tag = if ein_tag { String::new() } else { datum_text(datum(&t.datum)?) };
-        zeiten.push((tag, &t.text, minuten(&t.arbeit)?));
-    }
-    for (tag, text, zeit) in zeiten.into_iter().filter(|z| z.2 > 0) {
-        let zeilen = b.umbruch(text, 9.0, false, 340.0);
+        let zeilen = b.umbruch(&t.text, 9.0, false, 340.0);
         if b.platz(zeilen.len() as f32 * 12.0) {
             zeiten_kopf(b, ein_tag);
         }
         if !ein_tag {
-            b.text(LINKS, 9.0, false, &tag);
+            b.text(LINKS, 9.0, false, &datum_text(datum(&t.datum)?));
         }
-        b.rechts(RECHTS, 9.0, false, &zeit_text(zeit));
+        b.rechts(RECHTS, 9.0, false, &zeit_text(minuten(&t.arbeit)?));
         for zeile in zeilen {
             b.text(links, 9.0, false, &zeile);
             b.y += 12.0;
@@ -256,19 +260,16 @@ fn posten(b: &mut Blatt, r: &Rechnung) {
     b.y += 18.0;
     posten_kopf(b);
     for p in &r.positionen {
-        let name = b.umbruch(&p.name, 9.0, false, 230.0);
+        let name = b.umbruch(&p.name, 9.0, false, HALBE_BREITE);
         // Die Termine stehen schon in der Zeitaufstellung.
-        let detail = if p.detail.is_empty() || matches!(p.einheit, "HUR" | "MIN") {
-            vec![]
-        } else {
-            b.umbruch(&p.detail, 7.5, false, 230.0)
-        };
+        let detail =
+            if p.detail.is_empty() || p.nach_zeit() { vec![] } else { b.umbruch(&p.detail, 7.5, false, HALBE_BREITE) };
         if b.platz(name.len() as f32 * 12.0 + detail.len() as f32 * 10.0) {
             posten_kopf(b);
         }
-        b.rechts(355.0, 9.0, false, &p.menge_text);
-        b.rechts(430.0, 9.0, false, &euro(p.preis));
-        b.rechts(465.0, 9.0, false, &format!("{} %", p.ust));
+        b.rechts(MENGE, 9.0, false, &p.menge_text);
+        b.rechts(EINZELPREIS, 9.0, false, &euro(p.preis));
+        b.rechts(UST, 9.0, false, &format!("{} %", p.ust));
         b.rechts(RECHTS, 9.0, false, &euro(p.netto));
         for zeile in name {
             b.text(LINKS, 9.0, false, &zeile);
@@ -289,15 +290,15 @@ fn summen(b: &mut Blatt, s: &Stammdaten, r: &Rechnung) {
     b.y -= 6.0;
     b.linie();
     b.y += 15.0;
-    b.text(320.0, 9.0, false, "Summe netto");
+    b.text(RECHTE_HAELFTE, 9.0, false, "Summe netto");
     b.rechts(RECHTS, 9.0, false, &euro(r.netto));
     for t in &r.steuern {
         b.y += 14.0;
-        b.text(320.0, 9.0, false, &format!("zzgl. {} % USt auf {}", t.satz, euro(t.basis)));
+        b.text(RECHTE_HAELFTE, 9.0, false, &format!("zzgl. {} % USt auf {}", t.satz, euro(t.basis)));
         b.rechts(RECHTS, 9.0, false, &euro(t.betrag));
     }
     b.y += 18.0;
-    b.text(320.0, 11.0, true, "Rechnungsbetrag");
+    b.text(RECHTE_HAELFTE, 11.0, true, "Rechnungsbetrag");
     b.rechts(RECHTS, 11.0, true, &euro(r.brutto));
     b.y += 34.0;
     b.text(
@@ -313,7 +314,8 @@ fn summen(b: &mut Blatt, s: &Stammdaten, r: &Rechnung) {
     b.text(LINKS, 9.0, true, &format!("{} · IBAN {}", s.name.trim(), iban_text(&s.iban)));
 }
 
-pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String> {
+/// Verteilt den Inhalt auf Seiten, noch ohne PDF.
+fn setze(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Blatt, String> {
     let font = |d: &'static [u8]| harfrust::Font::new(d, 0).ok_or("Schrift defekt");
     let mut b = Blatt { fonts: [font(NORMAL)?, font(FETT)?], seiten: vec![vec![]], y: 60.0 };
     kopf(&mut b, s, e, r);
@@ -322,7 +324,11 @@ pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String>
     }
     posten(&mut b, r);
     summen(&mut b, s, r);
-    zeichne(b.seiten, s, e, r)
+    Ok(b)
+}
+
+pub fn pdf(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> Result<Vec<u8>, String> {
+    zeichne(setze(s, e, r)?.seiten, s, e, r)
 }
 
 fn iban_text(s: &str) -> String {

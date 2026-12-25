@@ -379,6 +379,13 @@ pub struct Position {
     pub netto: Decimal,
 }
 
+impl Position {
+    /// Nur das Honorar wird nach Zeit abgerechnet.
+    pub fn nach_zeit(&self) -> bool {
+        matches!(self.einheit, "HUR" | "MIN")
+    }
+}
+
 pub struct Steuer {
     pub satz: u32,
     pub basis: Decimal,
