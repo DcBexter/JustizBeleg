@@ -331,25 +331,26 @@ fn zum_fehler(ui: &egui::Ui, r: &egui::Response) {
 }
 
 /// Datum zum Eintippen, beim Anklicken geht zusätzlich ein Kalender auf.
-fn datum_feld(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id, streng: bool) {
+fn datum_feld(ui: &mut egui::Ui, wert: &mut String, name: &str, streng: bool) {
     let fehler = fehlt(streng, wert, falsch(wert, datum));
     ui.vertical(|ui| {
-        datum_eingabe(ui, wert, titel, fehler.clone());
+        datum_eingabe(ui, wert, name, fehler.clone());
         fehlertext(ui, fehler);
     });
 }
 
-fn datum_eingabe(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id, fehler: Option<String>) {
+fn datum_eingabe(ui: &mut egui::Ui, wert: &mut String, name: &str, fehler: Option<String>) {
     use egui::{Popup, PopupCloseBehavior, SetOpenCommand};
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = step::XS;
-        let r = feld(ui, wert, "TT.MM.JJJJ", 118.0, fehler).labelled_by(titel);
+        let r = benennen(feld(ui, wert, "TT.MM.JJJJ", 118.0, fehler), || name.into());
         if r.lost_focus()
             && let Ok(d) = datum(wert)
         {
             *wert = datum_text(d);
         }
         let k = icon_button(ui, icon::CALENDAR_BLANK, "Kalender");
+        let k = benennen(k, || format!("Kalender, {name}"));
         let id = r.id.with("kalender");
         let monat_id = id.with("monat");
         let befehl = if k.clicked() {
@@ -1049,19 +1050,17 @@ fn auslage_zeile(ui: &mut egui::Ui, i: usize, a: &mut Auslage, textbreite: f32, 
     let streng = streng && !a.leer();
     // Unter der ganzen Zeile, neben den schmalen Feldern ist kein Platz.
     let mut fehler = vec![];
+    let zeile = i + 1;
     let weg = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = step::L;
-        mit_titel(ui, "Art", |ui, l| {
-            egui::ComboBox::from_id_salt(("fahrt", i))
-                .selected_text(a.art.name())
-                .width(180.0)
-                .show_ui(ui, |ui| {
+        mit_titel(ui, "Art", |ui, _| {
+            let r =
+                egui::ComboBox::from_id_salt(("fahrt", i)).selected_text(a.art.name()).width(180.0).show_ui(ui, |ui| {
                     for art in Fahrt::ALLE {
                         ui.selectable_value(&mut a.art, art, art.name());
                     }
-                })
-                .response
-                .labelled_by(l);
+                });
+            benennen(r.response, || format!("Art, Auslage {zeile}"));
         });
         match a.art {
             Fahrt::Oeffentlich | Fahrt::Andere => {
@@ -1071,22 +1070,25 @@ fn auslage_zeile(ui: &mut egui::Ui, i: usize, a: &mut Auslage, textbreite: f32, 
                     ("Bezeichnung (freiwillig)", "z. B. Bahnfahrt hin und zurück", None)
                 };
                 fehler.push((titel, f.clone()));
-                mit_titel(ui, titel, |ui, l| feld(ui, &mut a.text, beispiel, textbreite, f).labelled_by(l));
-                fehler.push(betrag_feld(ui, "Preis", &mut a.preis, "€", streng));
+                mit_titel(ui, titel, |ui, _| {
+                    let r = feld(ui, &mut a.text, beispiel, textbreite, f);
+                    benennen(r, || format!("{titel}, Auslage {zeile}"));
+                });
+                fehler.push(betrag_feld(ui, zeile, "Preis", &mut a.preis, "€", streng));
             }
             Fahrt::Pkw => {
-                fehler.push(betrag_feld(ui, "Kilometer", &mut a.km, "km", streng));
-                fehler.push(betrag_feld(ui, "Preis je Kilometer", &mut a.preis_km, "€", streng));
+                fehler.push(betrag_feld(ui, zeile, "Kilometer", &mut a.km, "km", streng));
+                fehler.push(betrag_feld(ui, zeile, "Preis je Kilometer", &mut a.preis_km, "€", streng));
             }
-            Fahrt::Fahrrad => fehler.push(betrag_feld(ui, "Preis (freiwillig)", &mut a.preis_rad, "€", false)),
+            Fahrt::Fahrrad => fehler.push(betrag_feld(ui, zeile, "Preis (freiwillig)", &mut a.preis_rad, "€", false)),
         }
-        mit_titel(ui, "Umsatzsteuer", |ui, l| {
+        mit_titel(ui, "Umsatzsteuer", |ui, _| {
             let (enthalten, ust) = a.steuer();
             if a.art != Fahrt::Andere {
                 ui.label(if enthalten == 0 { format!("{ust} % berechnen") } else { steuer_text(enthalten, ust) });
                 return;
             }
-            egui::ComboBox::from_id_salt(("steuer", i))
+            let r = egui::ComboBox::from_id_salt(("steuer", i))
                 .selected_text(steuer_text(enthalten, ust))
                 .width(262.0)
                 .show_ui(ui, |ui| {
@@ -1095,12 +1097,11 @@ fn auslage_zeile(ui: &mut egui::Ui, i: usize, a: &mut Auslage, textbreite: f32, 
                             (a.enthalten, a.ust) = (enthalten, ust);
                         }
                     }
-                })
-                .response
-                .labelled_by(l);
+                });
+            benennen(r.response, || format!("Umsatzsteuer, Auslage {zeile}"));
         });
         let r = mit_titel(ui, "", |ui, _| button(ui, "Entfernen"));
-        benennen(r, || format!("Entfernen, Auslage {}", i + 1)).clicked()
+        benennen(r, || format!("Entfernen, Auslage {zeile}")).clicked()
     });
     for (titel, f) in fehler {
         fehlertext(ui, f.map(|f| format!("{titel}: {f}")));
@@ -1125,16 +1126,18 @@ fn rueckgaengig(ui: &mut egui::Ui, name: &str) -> bool {
 /// Liefert den Titel und was an der Eingabe falsch ist.
 fn betrag_feld<'a>(
     ui: &mut egui::Ui,
+    zeile: usize,
     titel: &'a str,
     wert: &mut String,
     einheit: &str,
     streng: bool,
 ) -> (&'a str, Option<String>) {
     let fehler = fehlt(streng, wert, falsch(wert, zahl));
-    mit_titel(ui, titel, |ui, l| {
+    mit_titel(ui, titel, |ui, _| {
         ui.spacing_mut().item_spacing.x = step::S;
         // Platz für „12.345,67“
-        feld(ui, wert, if einheit == "km" { "0" } else { "0,00" }, 108.0, fehler.clone()).labelled_by(l);
+        let r = feld(ui, wert, if einheit == "km" { "0" } else { "0,00" }, 108.0, fehler.clone());
+        benennen(r, || format!("{titel}, Auslage {zeile}"));
         ui.label(einheit);
     });
     (titel, fehler)
@@ -1534,8 +1537,8 @@ impl App {
                     let f = fehlt(streng, &e.nummer, None);
                     zeile(ui, "Rechnungsnummer", &mut e.nummer, "z. B. 2027-001", 190.0, f);
                 }
-                let l = ui.label("Datum");
-                datum_feld(ui, &mut e.datum, l.id, streng);
+                ui.label("Datum");
+                datum_feld(ui, &mut e.datum, "Datum", streng);
                 ui.end_row();
                 if e.jveg {
                     let f = fehlt(streng, &e.aktenzeichen, None);
@@ -1586,7 +1589,9 @@ impl App {
             let entfernbar = e.termine.len() > 1 || !e.jveg;
             if !e.termine.is_empty() {
                 egui::Grid::new("termine").num_columns(4).spacing([step::L, step::S]).show(ui, |ui| {
-                    let kd = (!e.jveg).then(|| ui.label(fett("Datum", 16.0)).id);
+                    if !e.jveg {
+                        ui.label(fett("Datum", 16.0));
+                    }
                     for k in ["Was wurde gemacht?", "Dauer"] {
                         ui.label(fett(k, 16.0));
                     }
@@ -1594,10 +1599,10 @@ impl App {
                     for (i, t) in e.termine.iter_mut().enumerate() {
                         let zeile = i + 1;
                         // Steht unter einem Feld ein Fehler, bleiben die anderen in der Zeile oben.
-                        if let Some(kd) = kd {
+                        if !e.jveg {
                             ui.vertical(|ui| {
                                 ui.set_max_width(160.0);
-                                datum_feld(ui, &mut t.datum, kd, streng);
+                                datum_feld(ui, &mut t.datum, &format!("Datum, Tätigkeit {zeile}"), streng);
                             });
                         }
                         ui.vertical(|ui| taetigkeit_feld(ui, t, textbreite, zeile, streng, e.jveg));
@@ -3296,25 +3301,41 @@ mod tests {
     }
 
     #[test]
-    fn schaltflaechen_je_zeile_haben_eigene_namen() {
+    fn bedienelemente_haben_eigene_namen() {
+        use egui::accesskit::{Node, Role};
         let ctx = egui::Context::default();
         aussehen(&ctx);
         ctx.enable_accesskit();
-        let (s, e) = beispiel();
+        let (s, mut e) = beispiel();
         let gerichte = ["Landgericht", "Amtsgericht"].map(|n| Gericht { name: n.into(), ..e.gericht.clone() }).into();
         let liste = ["2027-001", "2027-002"]
             .map(|n| Eintrag::neu(format!("{n}.pdf").into(), Some(Eingabe { nummer: n.into(), ..e.clone() }), None))
             .into();
+        e.auslagen = Fahrt::ALLE.into_iter().chain(Fahrt::ALLE).map(Auslage::neu).collect();
         let mut app = app_neu(&ctx, Stammdaten { gerichte, ..s }, liste);
         app.e = e;
-        for seite in [Seite::Rechnung, Seite::Liste, Seite::Empfaenger] {
-            app.seite = seite;
-            let alle = warte(&ctx, &mut app, HOCH, Default::default());
-            let mut namen: Vec<_> = alle.iter().filter(|n| n.role() == egui::accesskit::Role::Button).collect();
-            namen.sort_by_key(|n| n.label());
+        for (seite, jveg) in
+            [(Seite::Rechnung, true), (Seite::Rechnung, false), (Seite::Liste, true), (Seite::Empfaenger, true)]
+        {
+            (app.seite, app.e.jveg) = (seite, jveg);
+            warte(&ctx, &mut app, HOCH, Default::default());
+            let bild = zeichne(&ctx, &mut app, HOCH, Default::default());
+            let alle: std::collections::HashMap<_, _> =
+                bild.platform_output.accesskit_update.unwrap().nodes.into_iter().collect();
+            let name = |n: &Node| match n.label() {
+                Some(name) => name.to_string(),
+                None => n.labelled_by().iter().filter_map(|id| alle.get(id)?.value()).collect(),
+            };
+            let mut namen: Vec<_> = alle
+                .values()
+                .filter(|n| matches!(n.role(), Role::Button | Role::TextInput | Role::ComboBox))
+                .map(name)
+                .collect();
+            namen.sort();
             for paar in namen.windows(2) {
-                assert_ne!(paar[0].label(), paar[1].label());
+                assert_ne!(paar[0], paar[1]);
             }
+            assert!(!namen[0].is_empty() && namen.len() > 10, "{namen:?}");
         }
     }
 
