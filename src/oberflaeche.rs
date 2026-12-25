@@ -239,7 +239,8 @@ fn benennen(r: egui::Response, name: impl FnOnce() -> String) -> egui::Response 
     r
 }
 
-fn bandgruppe(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)) {
+/// `dyn`: Sonst steckt das Menü von egui für jede Gruppe noch einmal im Programm, zusammen über 100 KB.
+fn bandgruppe(ui: &mut egui::Ui, titel: &str, inhalt: &mut dyn FnMut(&mut egui::Ui)) {
     if eng(ui.ctx()) {
         menu_button(ui, titel, inhalt);
         return;
@@ -1413,7 +1414,7 @@ impl App {
     }
 
     fn menueband(&mut self, ui: &mut egui::Ui) {
-        bandgruppe(ui, "Seiten", |ui| {
+        bandgruppe(ui, "Seiten", &mut |ui| {
             for (seite, zeichen, titel) in [
                 (Seite::Rechnung, icon::NOTE_PENCIL, "Rechnung\nschreiben"),
                 (Seite::Liste, icon::FILES, "Meine\nRechnungen"),
@@ -1431,7 +1432,7 @@ impl App {
             }
         });
         ui.separator();
-        bandgruppe(ui, "Anzeige", |ui| {
+        bandgruppe(ui, "Anzeige", &mut |ui| {
             for (zeichen, titel, schritt) in [
                 (icon::MAGNIFYING_GLASS_PLUS, "Schrift\ngrößer", SCHRIFT_SCHRITT),
                 (icon::MAGNIFYING_GLASS_MINUS, "Schrift\nkleiner", -SCHRIFT_SCHRITT),
@@ -1445,7 +1446,7 @@ impl App {
             }
         });
         ui.separator();
-        bandgruppe(ui, "Programm", |ui| {
+        bandgruppe(ui, "Programm", &mut |ui| {
             if bandknopf(ui, icon::QUESTION, "Hilfe", false, true) {
                 self.zeige(Dialog::Hilfe);
             }
