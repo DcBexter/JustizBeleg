@@ -307,40 +307,61 @@ pub fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> 
     }
     let r = berechne(e)?;
     let name = dateiname(&e.nummer);
-    let xml_datei = ordner.join(format!("{name}.xml"));
-    let mut dateien = vec![(ordner.join(format!("{name}.pdf")), crate::pdf::pdf(s, e, &r)?)];
-    if ist_xrechnung(e) {
-        dateien.push((xml_datei.clone(), xml(s, e, &r).into_bytes()));
-    }
+    let (pdf, xml_datei) = (ordner.join(format!("{name}.pdf")), ordner.join(format!("{name}.xml")));
+    let pdf_inhalt = crate::pdf::pdf(s, e, &r)?;
+    let xml_inhalt = ist_xrechnung(e).then(|| xml(s, e, &r));
     std::fs::create_dir_all(ordner)
         .map_err(|f| format!("Der Ordner {} lässt sich nicht anlegen. {}", ordner.display(), grund(f)))?;
-    if !ersetzen && let Some((p, _)) = dateien.iter().find(|(p, _)| p.exists()) {
+    let mut dateien = vec![pdf.clone()];
+    dateien.extend(xml_inhalt.is_some().then(|| xml_datei.clone()));
+    if !ersetzen && let Some(p) = dateien.iter().find(|p| p.exists()) {
         return Err(format!(
             "{} gibt es schon. Bitte eine neue Rechnungsnummer wählen oder die Rechnung unter „Meine Rechnungen“ ändern.",
             p.display()
         ));
     }
-    let mut neu = vec![];
-    for (p, inhalt) in &dateien {
-        let vorher_da = p.try_exists().unwrap_or(true);
-        if let Err(f) = settings::write(p, inhalt) {
-            // Sonst hieße es beim nächsten Versuch, die Rechnung gebe es schon.
-            for p in neu {
-                let _ = std::fs::remove_file(p);
-            }
-            return Err(format!("{} lässt sich nicht speichern. {}", p.display(), grund(f)));
+    // Das PDF kommt zuletzt: Bis dahin ist die bisherige Rechnung noch vollständig da und das XML lässt sich zurücknehmen.
+    let beiseite = if ersetzen { beiseitelegen(&xml_datei)? } else { None };
+    let mut xml_neu = false;
+    let fertig = xml_inhalt
+        .map_or(Ok(()), |x| schreiben(&xml_datei, x.as_bytes()).inspect(|()| xml_neu = true))
+        .and_then(|()| schreiben(&pdf, &pdf_inhalt));
+    let Err(fehler) = fertig else {
+        if let Some(alt) = beiseite {
+            let _ = std::fs::remove_file(alt);
         }
-        if !vorher_da {
-            neu.push(p);
-        }
+        return Ok(dateien);
+    };
+    let zurueck = match &beiseite {
+        Some(alt) => std::fs::rename(alt, &xml_datei).map_err(|f| {
+            format!("Das bisherige XML heißt jetzt {}. Bitte in {name}.xml umbenennen. {}", alt.display(), grund(f))
+        }),
+        None if xml_neu => std::fs::remove_file(&xml_datei).map_err(|f| {
+            format!("{} gehört zu keiner gespeicherten Rechnung. Bitte löschen. {}", xml_datei.display(), grund(f))
+        }),
+        None => Ok(()),
+    };
+    Err(match zurueck {
+        Ok(()) => fehler,
+        Err(f) => format!("{fehler}\n\n{f}"),
+    })
+}
+
+fn schreiben(p: &Path, inhalt: &[u8]) -> Result<(), String> {
+    settings::write(p, inhalt).map_err(|f| format!("{} lässt sich nicht speichern. {}", p.display(), grund(f)))
+}
+
+/// Gibt der Datei einen anderen Namen, bis die neue Fassung steht. Umbenennen klappt auch auf einem vollen Laufwerk.
+fn beiseitelegen(p: &Path) -> Result<Option<PathBuf>, String> {
+    if !p.is_file() {
+        return Ok(None);
     }
-    if ersetzen && !ist_xrechnung(e) && xml_datei.exists() {
-        // Sonst läge neben dem neuen PDF noch das XML mit den alten Angaben.
-        std::fs::remove_file(&xml_datei).map_err(|f| {
-            format!("{} ist veraltet, lässt sich aber nicht löschen. {}", xml_datei.display(), grund(f))
-        })?;
-    }
-    Ok(dateien.into_iter().map(|(p, _)| p).collect())
+    // Eine liegen gebliebene Fassung ist vielleicht die einzige, sie bleibt.
+    let name = |i: u32| p.with_extension(if i == 1 { "xml.bisher".into() } else { format!("xml.bisher-{i}") });
+    let frei = (1..).map(name).find(|p| !p.exists()).unwrap_or_default();
+    std::fs::rename(p, &frei)
+        .map_err(|f| format!("{} lässt sich nicht ersetzen. {}", p.display(), grund(f)))
+        .map(|()| Some(frei))
 }
 
 pub struct Statistik {
@@ -528,22 +549,77 @@ mod tests {
         std::fs::remove_dir_all(&ordner).unwrap();
     }
 
+    /// Name und Inhalt aller Dateien
+    fn inhalt(ordner: &Path) -> BTreeMap<String, Vec<u8>> {
+        let alle = std::fs::read_dir(ordner).unwrap().map(|d| d.unwrap());
+        let alle = alle.filter(|d| d.path().is_file());
+        alle.map(|d| (d.file_name().into_string().unwrap(), std::fs::read(d.path()).unwrap())).collect()
+    }
+
     #[test]
     fn halbe_rechnung_bleibt_nicht_liegen() {
         let ordner = std::env::temp_dir().join(format!("justizbeleg-halb-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&ordner);
-        // Ein Ordner an der Stelle des XML lässt nur die zweite Datei scheitern.
-        std::fs::create_dir_all(ordner.join("Rechnung_2027-001.xml")).unwrap();
+        let (pdf, xml) = (ordner.join("Rechnung_2027-001.pdf"), ordner.join("Rechnung_2027-001.xml"));
         let (s, e) = beispiel();
-        let pdf = ordner.join("Rechnung_2027-001.pdf");
-        assert!(speichern(&ordner, &s, &e, true).is_err());
-        let neu_weg = !pdf.exists();
-        // Was vorher schon da war, bleibt.
-        std::fs::write(&pdf, "alt").unwrap();
-        assert!(speichern(&ordner, &s, &e, true).is_err());
-        let altes_da = pdf.exists();
+        // Ein Ordner an der Stelle einer Datei lässt nur diese scheitern. Was vorher da war, bleibt, wie es ist.
+        for (gesperrt, andere) in [(&xml, &pdf), (&pdf, &xml)] {
+            let _ = std::fs::remove_dir_all(&ordner);
+            std::fs::create_dir_all(gesperrt).unwrap();
+            assert!(speichern(&ordner, &s, &e, true).is_err());
+            assert!(inhalt(&ordner).is_empty(), "{:?}", inhalt(&ordner).keys());
+            std::fs::write(andere, "alt").unwrap();
+            let vorher = inhalt(&ordner);
+            assert!(speichern(&ordner, &s, &e, true).is_err());
+            assert!(inhalt(&ordner) == vorher, "{:?}", inhalt(&ordner).keys());
+        }
         std::fs::remove_dir_all(&ordner).unwrap();
-        assert!(neu_weg && altes_da);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn gesperrte_datei_laesst_die_bisherige_rechnung_ganz() {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Wie in einem anderen Programm geöffnet: lesen ja, ersetzen und löschen nein
+        let sperren = |p: &Path| std::fs::OpenOptions::new().read(true).share_mode(1).open(p);
+        let ordner = std::env::temp_dir().join(format!("justizbeleg-gesperrt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ordner);
+        let (s, alt) = beispiel();
+        let dateien = speichern(&ordner, &s, &alt, false).unwrap();
+        let vorher = inhalt(&ordner);
+        let mit_xml = Eingabe { stundensatz: "130,00".into(), ..alt };
+        let mut ohne_xml = mit_xml.clone();
+        ohne_xml.gericht.leitweg_id.clear();
+        for e in [&mit_xml, &ohne_xml] {
+            for p in &dateien {
+                let offen = sperren(p).unwrap();
+                let text = speichern(&ordner, &s, e, true).unwrap_err();
+                drop(offen);
+                assert!(text.contains(&p.display().to_string()) && !text.contains("bisher"), "{text}");
+                assert!(inhalt(&ordner) == vorher, "{:?}", inhalt(&ordner).keys());
+            }
+        }
+        // Lässt sich auch das XML nicht zurücklegen, ist es noch da und die Meldung nennt den Ort.
+        let beiseite = ordner.join("Rechnung_2027-001.xml.bisher");
+        let offen = sperren(&dateien[0]).unwrap();
+        let (text, halten) = std::thread::scope(|faden| {
+            // Das PDF versucht das Programm mehrmals, so lange ist Zeit.
+            let halten = faden.spawn(|| {
+                (0..2000).find_map(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    sperren(&beiseite).ok()
+                })
+            });
+            (speichern(&ordner, &s, &mit_xml, true).unwrap_err(), halten.join().unwrap())
+        });
+        drop((offen, halten));
+        assert!(text.contains(&beiseite.display().to_string()), "{text}");
+        let jetzt = inhalt(&ordner);
+        assert_eq!(jetzt["Rechnung_2027-001.pdf"], vorher["Rechnung_2027-001.pdf"]);
+        assert_eq!(jetzt["Rechnung_2027-001.xml.bisher"], vorher["Rechnung_2027-001.xml"]);
+        // Der nächste Versuch überschreibt sie nicht.
+        speichern(&ordner, &s, &mit_xml, true).unwrap();
+        assert_eq!(inhalt(&ordner)["Rechnung_2027-001.xml.bisher"], vorher["Rechnung_2027-001.xml"]);
+        std::fs::remove_dir_all(&ordner).unwrap();
     }
 
     #[test]
