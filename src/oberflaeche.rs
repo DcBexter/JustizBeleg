@@ -1726,7 +1726,8 @@ impl App {
             if button(ui, "Ordner öffnen").clicked() {
                 self.ordner_oeffnen();
             }
-            hinweis(ui, format!("Gespeichert in {}", self.s.ordner));
+            let text = RichText::new(format!("Gespeichert in {}", self.s.ordner)).color(grau(ui));
+            ui.add(egui::Label::new(text).wrap());
         });
         if let Some(p) = oeffnen {
             self.oeffnen(&p);
@@ -2407,8 +2408,12 @@ impl App {
                 if blaettern > 0.0 {
                     ui.scroll_with_delta(vec2(0.0, -blaettern));
                 }
-                // Nur die Tabellen brauchen viel Platz.
-                let mindestens = if matches!(self.seite, Seite::Rechnung | Seite::Liste) { 860.0 } else { 700.0 };
+                // Nur die Tabellen brauchen viel Platz. Steht statt der Liste ein Hinweis da, soll er ganz zu lesen sein.
+                let mindestens = match self.seite {
+                    Seite::Liste if self.liste.is_empty() => 0.0,
+                    Seite::Rechnung | Seite::Liste => 860.0,
+                    _ => 700.0,
+                };
                 // Einen Punkt Luft: Bei krummen Schriftgrößen rundet egui den Inhalt sonst breiter als das Fenster,
                 // und unten erscheint eine Bildlaufleiste.
                 let sicht = ui.available_width().floor() - 1.0;
@@ -3266,6 +3271,23 @@ mod tests {
             namen.sort_by_key(|n| n.label());
             for paar in namen.windows(2) {
                 assert_ne!(paar[0].label(), paar[1].label());
+            }
+        }
+    }
+
+    #[test]
+    fn meldung_zum_ordner_passt_ins_kleine_fenster() {
+        let ctx = egui::Context::default();
+        aussehen(&ctx);
+        ctx.enable_accesskit();
+        let mut app =
+            app_neu(&ctx, Stammdaten { ordner: r"Q:\Ablage\Rechnungen".into(), ..Default::default() }, vec![]);
+        (app.seite, app.ordner_unerreichbar) = (Seite::Liste, true);
+        for groesse in [KLEIN, ENG] {
+            for n in warte(&ctx, &mut app, groesse, Default::default()) {
+                // Das Menüband darüber darf breiter sein.
+                let breit = n.bounds().is_some_and(|r| r.x1 > groesse.x.into()) && n.value() != Some("Programm");
+                assert!(!breit || n.role() != egui::accesskit::Role::Label, "{:?} bei {groesse}", n.value());
             }
         }
     }
