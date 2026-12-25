@@ -1,3 +1,15 @@
+## Neu in 1.9.0
+
+- Kleine Verbesserungen im Hintergrund
+
+## New in 1.9.0
+
+- Small improvements behind the scenes
+
+## Für Entwickler
+
+- Der Menüpunkt „Was ist neu?“ öffnet das Fenster aus `rust_bausteine::update` statt der Seite auf GitHub.
+
 ## Neu in 1.8.5
 
 - Kleine Verbesserungen im Hintergrund
