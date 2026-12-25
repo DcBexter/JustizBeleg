@@ -1831,8 +1831,10 @@ impl App {
             ui.add_space(step::S);
             if crate::taskleiste::moeglich() {
                 if main_button(ui, "An Taskleiste anheften").clicked() && crate::taskleiste::anheften().is_err() {
-                    self.status =
-                        "Das hat nicht geklappt. Bitte wie beschrieben mit der rechten Maustaste anheften.".into();
+                    self.fehler(
+                        "Anheften hat nicht geklappt",
+                        "Bitte wie beschrieben mit der rechten Maustaste anheften.".into(),
+                    );
                 }
                 ui.add_space(step::S);
                 ui.label("Oder von Hand:");
@@ -1897,9 +1899,6 @@ impl App {
                 }
             }
         });
-        if !self.status.is_empty() {
-            ui.label(RichText::new(&self.status).color(pal(ui).good));
-        }
     }
 
     fn einrichtung_beenden(&mut self) {
@@ -2525,8 +2524,9 @@ fn aussehen(ctx: &egui::Context) {
         st.spacing.scroll.foreground_color = true;
         let v = &mut st.visuals;
         v.widgets.inactive.bg_stroke.color = v.weak_text_color();
-        // Gilt auch für das Element mit Tastaturfokus.
+        // Gilt auch für das Element mit Tastaturfokus, die zweite Zeile für Textfelder.
         v.widgets.active.bg_stroke.width = 3.0;
+        v.selection.stroke.width = 3.0;
         for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
             w.fg_stroke.width = 3.0;
         }
