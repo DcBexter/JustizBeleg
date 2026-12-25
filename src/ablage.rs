@@ -197,9 +197,20 @@ pub fn entwurf_speichern(e: &Eingabe, vorhanden: &Option<PathBuf>) -> std::io::R
     settings::save(&entwurf_datei(), &(e, vorhanden))
 }
 
-pub fn entwurf_laden() -> Option<(Eingabe, Option<PathBuf>)> {
-    let (e, vorhanden): (Eingabe, _) = serde_json::from_slice(&std::fs::read(entwurf_datei()).ok()?).ok()?;
-    Some((e.fahrzeit_umziehen(), vorhanden))
+/// Eine angefangene Rechnung mit dem PDF, das sie ersetzen soll.
+type Entwurf = (Eingabe, Option<PathBuf>);
+
+/// Nimmt den Entwurf aus der Ablage. Lässt er sich nicht lesen, bleibt die Datei erhalten und es kommt ein Hinweis.
+pub fn entwurf_abholen() -> Result<Option<Entwurf>, String> {
+    let entwurf = entwurf_lesen(&entwurf_datei())?;
+    entwurf_loeschen();
+    Ok(entwurf)
+}
+
+fn entwurf_lesen(p: &Path) -> Result<Option<Entwurf>, String> {
+    settings::load::<Entwurf>(p)
+        .map(|x| x.map(|(e, vorhanden)| (e.fahrzeit_umziehen(), vorhanden)))
+        .map_err(|f| nicht_lesbar("Die Eingaben der angefangenen Rechnung", f))
 }
 
 pub fn entwurf_loeschen() {
@@ -219,14 +230,15 @@ fn laden(p: &Path) -> (Stammdaten, Option<String>) {
     };
     match settings::load(p) {
         Ok(s) => (s.unwrap_or_else(neu), None),
-        Err(Problem::Damaged { kept }) => {
-            (neu(), Some(format!("Die gespeicherten Daten waren nicht lesbar und liegen jetzt in {}.", kept.display())))
-        }
-        Err(Problem::Unreadable(f)) => (
-            neu(),
-            Some(format!(
-                "Die gespeicherten Daten lassen sich gerade nicht öffnen und bleiben unverändert. Bitte das Programm schließen und neu starten.\n\n{f}"
-            )),
+        Err(f) => (neu(), Some(nicht_lesbar("Die gespeicherten Daten", f))),
+    }
+}
+
+fn nicht_lesbar(was: &str, problem: Problem) -> String {
+    match problem {
+        Problem::Damaged { kept } => format!("{was} waren nicht lesbar und liegen jetzt in {}.", kept.display()),
+        Problem::Unreadable(f) => format!(
+            "{was} lassen sich gerade nicht öffnen und bleiben unverändert. Bitte das Programm schließen und neu starten.\n\n{f}"
         ),
     }
 }
@@ -353,6 +365,11 @@ mod tests {
         let (s, warnung) = laden(&datei);
         assert!(s.name.is_empty() && warnung.unwrap().contains("daten.damaged.json"));
         assert_eq!(std::fs::read_to_string(ordner.join("daten.damaged.json")).unwrap(), "{ kaputt");
+        let datei = ordner.join("entwurf.json");
+        assert!(matches!(entwurf_lesen(&datei), Ok(None)));
+        std::fs::write(&datei, "[{ kaputt").unwrap();
+        assert!(entwurf_lesen(&datei).err().unwrap().contains("entwurf.damaged.json"));
+        assert_eq!(std::fs::read_to_string(ordner.join("entwurf.damaged.json")).unwrap(), "[{ kaputt");
         let _ = std::fs::remove_dir_all(&ordner);
     }
 

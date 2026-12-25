@@ -57,6 +57,8 @@ struct App {
     schritt: usize,
     /// PDF der Rechnung im Formular, falls es sie schon gibt. Speichern ersetzt sie dann.
     vorhanden: Option<PathBuf>,
+    /// Dieses Fenster hat vor einem Update einen Entwurf abgelegt.
+    entwurf: bool,
     liste: Vec<Eintrag>,
     /// Suchtext der gerade offenen Seite
     suche: String,
@@ -1200,14 +1202,22 @@ impl App {
             Some(rust_bausteine::update::Event::Install(version)) => {
                 // Die neue Version liest beides beim Start.
                 if self.e == self.stand {
-                    ablage::entwurf_loeschen();
+                    self.entwurf_loeschen();
                 } else if let Err(f) = ablage::entwurf_speichern(&self.e, &self.vorhanden) {
                     return self.fehler("Update nicht installiert", format!("Die angefangene Rechnung ließ sich nicht zwischenspeichern. Bitte vorher fertigstellen. ({f})"));
                 }
+                self.entwurf = self.e != self.stand;
                 self.daten_sichern();
                 self.update.install(ctx, version);
             }
             None => {}
+        }
+    }
+
+    /// Nur den eigenen: Ein fremder ist vielleicht nur gerade nicht lesbar.
+    fn entwurf_loeschen(&mut self) {
+        if std::mem::take(&mut self.entwurf) {
+            ablage::entwurf_loeschen();
         }
     }
 
@@ -2233,7 +2243,7 @@ impl eframe::App for App {
         if !self.update.replaced() {
             self.daten_sichern();
             // Bleibt übrig, wenn die Installation nicht geklappt hat.
-            ablage::entwurf_loeschen();
+            self.entwurf_loeschen();
         }
     }
 }
@@ -2273,6 +2283,7 @@ fn app_neu(ctx: &egui::Context, s: Stammdaten, liste: Vec<Eintrag>) -> App {
         streng: false,
         schritt: 0,
         vorhanden: None,
+        entwurf: false,
         liste,
         suche: String::new(),
         jahr: None,
@@ -2300,17 +2311,23 @@ fn app_laden(ctx: &egui::Context, bild: Option<PathBuf>) -> App {
     let liste = ablage::liste_starten(Path::new(s.ordner.trim()));
     let mut app = app_neu(ctx, s, liste);
     app.bild = bild.map(|datei| (datei, 0));
-    if let Some((e, vorhanden)) = ablage::entwurf_laden() {
-        (app.e, app.vorhanden, app.seite) = (e, vorhanden, Seite::Rechnung);
-        app.status = format!("Version {} läuft jetzt. Die angefangene Rechnung ist wieder da.", PROGRAMM.version);
-        ablage::entwurf_loeschen();
-    }
-    // Erst hier steht fest, dass die Grafik läuft. Bis dahin wird die vorige Version noch gebraucht.
+    let mut hinweise = Vec::from_iter(warnung);
+    // Für ein Bild bleibt der Entwurf liegen, sonst wäre die angefangene Rechnung weg.
     if app.bild.is_none() {
+        match ablage::entwurf_abholen() {
+            Ok(Some((e, vorhanden))) => {
+                (app.e, app.vorhanden, app.seite) = (e, vorhanden, Seite::Rechnung);
+                app.status =
+                    format!("Version {} läuft jetzt. Die angefangene Rechnung ist wieder da.", PROGRAMM.version);
+            }
+            Ok(None) => {}
+            Err(f) => hinweise.push(f),
+        }
+        // Erst hier steht fest, dass die Grafik läuft. Bis dahin wird die vorige Version noch gebraucht.
         app.update.start(ctx, &app.s.update);
     }
-    if let Some(w) = warnung {
-        app.fehler("Gespeicherte Angaben nicht lesbar", w);
+    if !hinweise.is_empty() {
+        app.zeige(Dialog::Hinweis("Gespeicherte Angaben nicht lesbar".into(), hinweise));
     }
     app
 }
@@ -2559,6 +2576,21 @@ mod tests {
         app.schreibe_rechnung();
         assert_eq!(gespeichert(), "zwei");
         std::fs::remove_dir_all(&ordner).unwrap();
+    }
+
+    #[test]
+    fn entwurf_verbraucht_nur_der_naechste_start() {
+        let ctx = egui::Context::default();
+        let (mut s, mut e) = beispiel();
+        s.ordner = std::env::temp_dir().join("justizbeleg-gibt-es-nicht").display().to_string();
+        e.nummer = "Entwurf-7".into();
+        ablage::daten_speichern(&s).unwrap();
+        ablage::entwurf_speichern(&e, &None).unwrap();
+        assert!(app_laden(&ctx, Some("bild.png".into())).e.nummer != e.nummer);
+        // Ein anderes Fenster hat ihn nicht angelegt und lässt ihn beim Beenden liegen.
+        eframe::App::on_exit(&mut app_neu(&ctx, s, vec![]), None);
+        assert!(app_laden(&ctx, None).e == e);
+        assert!(app_laden(&ctx, None).e.nummer != e.nummer);
     }
 
     #[test]
