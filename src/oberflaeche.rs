@@ -7,7 +7,8 @@ use crate::update::PROGRAMM;
 use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Stroke, vec2};
 use rust_bausteine::look::{
-    Pal, bold, button, danger_button, icon, icon_button, main_button, menu_bar, menu_button, menu_rows, pal, step,
+    BandButton, Pal, band_group, bold, button, danger_button, icon, icon_button, main_button, menu_bar, menu_rows, pal,
+    step,
 };
 use rust_decimal::prelude::ToPrimitive;
 use std::path::{Path, PathBuf};
@@ -181,49 +182,6 @@ fn eng(ctx: &egui::Context) -> bool {
     platz.x < 640.0 || platz.y < 400.0
 }
 
-/// Schaltfläche im Menüband: großes Symbol, darunter bis zu zwei Zeilen Text. Im engen Fenster ein Eintrag im Menü.
-fn bandknopf(ui: &mut egui::Ui, zeichen: &str, titel: &str, gewaehlt: bool, an: bool) -> bool {
-    if eng(ui.ctx()) {
-        let titel = titel.replace('\n', " ");
-        let mut knopf = egui::Button::selectable(gewaehlt, format!("{zeichen}  {titel}"));
-        if gewaehlt {
-            knopf = knopf.right_text(icon::CHECK);
-        }
-        let r = ui.add_enabled(an, knopf);
-        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, an, gewaehlt, &titel));
-        return r.clicked();
-    }
-    let (rect, r) = ui.allocate_exact_size(vec2(96.0, 84.0), if an { Sense::click() } else { Sense::hover() });
-    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, an, gewaehlt, titel.replace('\n', " ")));
-    let fuellung = if gewaehlt {
-        pal(ui).selected
-    } else if an && r.hovered() {
-        pal(ui).hover
-    } else {
-        Color32::TRANSPARENT
-    };
-    let rahmen = if r.has_focus() { Stroke::new(2.0, pal(ui).accent) } else { Stroke::NONE };
-    let p = ui.painter();
-    p.rect(rect, 6.0, fuellung, rahmen, egui::StrokeKind::Inside);
-    if gewaehlt {
-        // Die blasse Fläche allein übersieht man leicht.
-        let strich = egui::Rect::from_center_size(rect.center_bottom() - vec2(0.0, 2.0), vec2(48.0, 3.0));
-        p.rect_filled(strich, 1.5, pal(ui).accent);
-    }
-    let (farbe, text) = if an { (pal(ui).accent, pal(ui).text) } else { (pal(ui).weak, pal(ui).weak) };
-    p.text(rect.center_top() + vec2(0.0, 22.0), Align2::CENTER_CENTER, zeichen, FontId::proportional(32.0), farbe);
-    for (i, zeile) in titel.split('\n').enumerate() {
-        p.text(
-            rect.center_top() + vec2(0.0, 50.0 + 19.0 * i as f32),
-            Align2::CENTER_CENTER,
-            zeile,
-            FontId::proportional(15.5),
-            text,
-        );
-    }
-    an && r.clicked()
-}
-
 /// Einer von mehreren Werten zum Umschalten. Der Haken zeigt den gewählten auch ohne Farbe.
 fn wahlknopf(ui: &mut egui::Ui, gewaehlt: bool, text: &str, breite: f32) -> bool {
     let haken = if gewaehlt { format!("{} {text}", icon::CHECK) } else { text.into() };
@@ -237,27 +195,6 @@ fn wahlknopf(ui: &mut egui::Ui, gewaehlt: bool, text: &str, breite: f32) -> bool
 fn benennen(r: egui::Response, name: impl FnOnce() -> String) -> egui::Response {
     r.ctx.accesskit_node_builder(r.id, |n| n.set_label(name()));
     r
-}
-
-/// `dyn`: Sonst steckt das Menü von egui für jede Gruppe noch einmal im Programm, zusammen über 100 KB.
-fn bandgruppe(ui: &mut egui::Ui, titel: &str, inhalt: &mut dyn FnMut(&mut egui::Ui)) {
-    if eng(ui.ctx()) {
-        menu_button(ui, titel, inhalt);
-        return;
-    }
-    ui.vertical(|ui| {
-        let breite = ui
-            .horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = step::XS;
-                inhalt(ui);
-            })
-            .response
-            .rect
-            .width();
-        ui.allocate_ui_with_layout(vec2(breite, 18.0), egui::Layout::top_down(egui::Align::Center), |ui| {
-            ui.label(RichText::new(titel).size(14.0).color(grau(ui)));
-        });
-    });
 }
 
 /// Textfeld, rot umrandet, sobald etwas Falsches darin steht. Den Grund zeigt `fehlertext`, Screenreader lesen ihn am Feld.
@@ -1453,17 +1390,23 @@ impl App {
     fn update_knopf(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let neue = self.update.newer(&self.s.update).is_some();
-        if neue {
-            if bandknopf(ui, icon::DOWNLOAD_SIMPLE, "Update\ninstallieren", true, true) {
+        let knopf = if neue {
+            BandButton::new(icon::DOWNLOAD_SIMPLE, "Update\ninstallieren").selected(true)
+        } else {
+            BandButton::new(icon::ARROWS_CLOCKWISE, "Updates\nsuchen")
+        };
+        let knopf = ui.add(knopf);
+        if knopf.clicked() {
+            if neue {
                 self.update.open_newer();
+            } else {
+                self.update.look(&ctx);
             }
-        } else if bandknopf(ui, icon::ARROWS_CLOCKWISE, "Updates\nsuchen", false, true) {
-            self.update.look(&ctx);
         }
         if eng(&ctx) {
             return self.update_menue(ui, neue);
         }
-        let (rect, r) = ui.allocate_exact_size(vec2(26.0, 84.0), Sense::click());
+        let (rect, r) = ui.allocate_exact_size(vec2(26.0, knopf.rect.height()), Sense::click());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Weitere Möglichkeiten zum Update"));
         let rahmen = if r.has_focus() { Stroke::new(2.0, pal(ui).accent) } else { Stroke::NONE };
         ui.painter().rect(
@@ -1502,14 +1445,14 @@ impl App {
     }
 
     fn menueband(&mut self, ui: &mut egui::Ui) {
-        bandgruppe(ui, "Seiten", &mut |ui| {
+        band_group(ui, "Seiten", &mut |ui| {
             for (seite, zeichen, titel) in [
                 (Seite::Rechnung, icon::NOTE_PENCIL, "Rechnung\nschreiben"),
                 (Seite::Liste, icon::FILES, "Meine\nRechnungen"),
                 (Seite::Empfaenger, icon::ADDRESS_BOOK, "Empfänger"),
                 (Seite::Daten, icon::USER_CIRCLE, "Meine\nDaten"),
             ] {
-                if bandknopf(ui, zeichen, titel, self.seite == seite, true) {
+                if ui.add(BandButton::new(zeichen, titel).selected(self.seite == seite)).clicked() {
                     // Eine angefangene Rechnung bleibt stehen, sonst beginnt eine neue.
                     if seite == Seite::Rechnung && self.e == self.stand {
                         self.ausfuehren(Danach::Neu(Gericht::default()));
@@ -1520,13 +1463,13 @@ impl App {
             }
         });
         ui.separator();
-        bandgruppe(ui, "Anzeige", &mut |ui| {
+        band_group(ui, "Anzeige", &mut |ui| {
             for (zeichen, titel, schritt) in [
                 (icon::MAGNIFYING_GLASS_PLUS, "Schrift\ngrößer", SCHRIFT_SCHRITT),
                 (icon::MAGNIFYING_GLASS_MINUS, "Schrift\nkleiner", -SCHRIFT_SCHRITT),
             ] {
                 let neu = neue_schriftgroesse(ui.ctx(), schritt);
-                if bandknopf(ui, zeichen, titel, false, neu.is_some())
+                if ui.add_enabled(neu.is_some(), BandButton::new(zeichen, titel)).clicked()
                     && let Some(neu) = neu
                 {
                     ui.ctx().set_zoom_factor(neu);
@@ -1534,11 +1477,11 @@ impl App {
             }
         });
         ui.separator();
-        bandgruppe(ui, "Programm", &mut |ui| {
-            if bandknopf(ui, icon::QUESTION, "Hilfe", false, true) {
+        band_group(ui, "Programm", &mut |ui| {
+            if ui.add(BandButton::new(icon::QUESTION, "Hilfe")).clicked() {
                 self.zeige(Dialog::Hilfe);
             }
-            if bandknopf(ui, icon::INFO, "Über", false, true) {
+            if ui.add(BandButton::new(icon::INFO, "Über")).clicked() {
                 self.update.open_about();
             }
             self.update_knopf(ui);
