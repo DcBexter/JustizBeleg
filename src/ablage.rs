@@ -6,6 +6,7 @@ use chrono::Datelike;
 use rust_bausteine::settings::{self, Problem};
 use rust_decimal::Decimal;
 use std::collections::{BTreeMap, HashMap};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// Eine Rechnung im Rechnungsordner. `eingabe` fehlt, wenn sie nicht mit diesem Programm erstellt wurde.
@@ -178,6 +179,11 @@ pub fn liste_starten(ordner: &Path) -> Vec<Eintrag> {
 /// Der Stand der Liste nach Änderungen im Ordner.
 pub fn liste_auffrischen(ordner: &Path, alt: Vec<Eintrag>) -> Vec<Eintrag> {
     liste_laden(ordner, &eingaben_ordner(), alt).0
+}
+
+/// Es gibt schon Rechnungen, aber der Ordner dafür lässt sich nicht öffnen. Vor der ersten Rechnung darf er fehlen.
+pub fn ordner_unerreichbar(ordner: &Path) -> bool {
+    std::fs::read_dir(ordner).is_err_and(|f| f.kind() != ErrorKind::NotFound || eingaben_ordner().exists())
 }
 
 /// Die eigenen Angaben und ein Hinweis, falls sie sich nicht lesen ließen.

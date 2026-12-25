@@ -60,6 +60,8 @@ struct App {
     /// Dieses Fenster hat vor einem Update einen Entwurf abgelegt.
     entwurf: bool,
     liste: Vec<Eintrag>,
+    /// Die Liste ist nur leer, weil sich der Rechnungsordner nicht öffnen lässt.
+    ordner_unerreichbar: bool,
     /// Suchtext der gerade offenen Seite
     suche: String,
     /// Gewähltes Jahr in der Liste. `None` = alle, `Some(None)` = Rechnungen ohne lesbares Datum.
@@ -1148,7 +1150,9 @@ impl App {
     }
 
     fn liste_auffrischen(&mut self) {
-        self.liste = ablage::liste_auffrischen(Path::new(self.s.ordner.trim()), std::mem::take(&mut self.liste));
+        let ordner = Path::new(self.s.ordner.trim());
+        self.liste = ablage::liste_auffrischen(ordner, std::mem::take(&mut self.liste));
+        self.ordner_unerreichbar = self.liste.is_empty() && ablage::ordner_unerreichbar(ordner);
     }
 
     fn erstellen(&mut self, ctx: &egui::Context) {
@@ -1522,7 +1526,17 @@ impl App {
     fn seite_liste(&mut self, ui: &mut egui::Ui) {
         let mut oeffnen = None;
         let mut ziel = None;
+        let mut erneut = false;
         karte(ui, "Meine Rechnungen", |ui| {
+            if self.ordner_unerreichbar {
+                ui.label(
+                    RichText::new(format!("Der Ordner {} lässt sich gerade nicht öffnen.", self.s.ordner))
+                        .color(pal(ui).danger),
+                );
+                ui.label("Liegt er auf einem USB-Stick oder im Netzwerk? Dann bitte verbinden und noch einmal versuchen. Ist er umgezogen, unter „Meine Daten“ den neuen Ordner auswählen.");
+                erneut = button(ui, "Noch einmal versuchen").clicked();
+                return;
+            }
             if self.liste.is_empty() {
                 ui.label("Hier erscheinen alle Rechnungen, sobald die erste erstellt ist.");
                 return;
@@ -1550,6 +1564,9 @@ impl App {
             });
             zeilen(ui, "liste", &treffer, step::S, |ui, _, x| listenzeile(ui, x, &mut oeffnen, &mut ziel));
         });
+        if erneut {
+            self.gehe_zu(Seite::Liste);
+        }
         ui.horizontal(|ui| {
             if button(ui, "Ordner öffnen").clicked() {
                 self.ordner_oeffnen();
@@ -2288,6 +2305,7 @@ fn app_neu(ctx: &egui::Context, s: Stammdaten, liste: Vec<Eintrag>) -> App {
         vorhanden: None,
         entwurf: false,
         liste,
+        ordner_unerreichbar: false,
         suche: String::new(),
         jahr: None,
         statistik_offen: false,
@@ -2594,6 +2612,26 @@ mod tests {
         eframe::App::on_exit(&mut app_neu(&ctx, s, vec![]), None);
         assert!(app_laden(&ctx, None).e == e);
         assert!(app_laden(&ctx, None).e.nummer != e.nummer);
+    }
+
+    #[test]
+    fn fehlender_rechnungsordner_wird_gemeldet() {
+        let ordner = std::env::temp_dir().join(format!("justizbeleg-weg-{}", std::process::id()));
+        let (s, mut e) = beispiel();
+        e.nummer = "2027-301".into();
+        let ctx = egui::Context::default();
+        let mut app = app_neu(&ctx, Stammdaten { ordner: ordner.display().to_string(), ..s }, vec![]);
+        app.e = e;
+        app.schreibe_rechnung();
+        assert!(!app.liste.is_empty() && !app.ordner_unerreichbar);
+        std::fs::remove_dir_all(&ordner).unwrap();
+        app.gehe_zu(Seite::Liste);
+        assert!(app.liste.is_empty() && app.ordner_unerreichbar);
+        // Ein leerer Ordner ist kein Fehler.
+        std::fs::create_dir(&ordner).unwrap();
+        app.gehe_zu(Seite::Liste);
+        assert!(!app.ordner_unerreichbar);
+        std::fs::remove_dir(&ordner).unwrap();
     }
 
     #[test]
