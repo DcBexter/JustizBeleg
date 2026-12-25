@@ -156,8 +156,11 @@ fn hinweis(ui: &mut egui::Ui, text: impl Into<String>) {
 
 fn karte(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)) {
     rust_bausteine::look::card(ui, |ui| {
-        ui.heading(titel);
-        inhalt(ui);
+        // Zwei Spalten nebeneinander stehen bei egui im Blocksatz, der zieht umbrochene Texte auseinander.
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.heading(titel);
+            inhalt(ui);
+        });
     });
     ui.add_space(step::S);
 }
@@ -1094,7 +1097,8 @@ fn betrag_feld<'a>(
     let fehler = fehlt(streng, wert, falsch(wert, zahl));
     mit_titel(ui, titel, |ui, l| {
         ui.spacing_mut().item_spacing.x = step::S;
-        feld(ui, wert, if einheit == "km" { "0" } else { "0,00" }, 80.0, fehler.clone()).labelled_by(l);
+        // Platz für „12.345,67“
+        feld(ui, wert, if einheit == "km" { "0" } else { "0,00" }, 108.0, fehler.clone()).labelled_by(l);
         ui.label(einheit);
     });
     (titel, fehler)
@@ -1590,7 +1594,7 @@ impl App {
         let e = &mut self.e;
         karte(ui, if e.jveg { "5. Fahrt und Auslagen" } else { "4. Fahrt und Auslagen" }, |ui| {
             let mut weg = None;
-            let textbreite = (ui.available_width() - 800.0).max(100.0);
+            let textbreite = (ui.available_width() - 828.0).max(100.0);
             for (i, a) in e.auslagen.iter_mut().enumerate() {
                 if auslage_zeile(ui, i, a, textbreite, streng) {
                     weg = Some(i);
