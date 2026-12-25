@@ -235,10 +235,20 @@ fn laden(p: &Path) -> (Stammdaten, Option<String>) {
 pub fn freie_nummer(s: &Stammdaten) -> String {
     let jahr = chrono::Local::now().year();
     let mut nummer = naechste_nummer(&s.letzte_nummer, jahr);
-    while Path::new(s.ordner.trim()).join(format!("{}.pdf", dateiname(&nummer))).exists() {
+    while pdf_vorhanden(s, &nummer) || eingabe_datei(&dateiname(&nummer)).exists() {
         nummer = naechste_nummer(&nummer, jahr);
     }
     nummer
+}
+
+fn pdf_vorhanden(s: &Stammdaten, nummer: &str) -> bool {
+    Path::new(s.ordner.trim()).join(format!("{}.pdf", dateiname(nummer))).exists()
+}
+
+/// Es gibt Eingaben zu dieser Nummer, aber kein PDF im Rechnungsordner: Es liegt in einem anderen oder ist gelöscht.
+/// Eine neue Rechnung mit dieser Nummer überschreibt die Eingaben.
+pub fn nur_eingaben_vorhanden(s: &Stammdaten, nummer: &str) -> bool {
+    !pdf_vorhanden(s, nummer) && eingabe_datei(&dateiname(nummer)).exists()
 }
 
 /// Dateiname ohne Endung, z. B. `Rechnung_2027-001`.

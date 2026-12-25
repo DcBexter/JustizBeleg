@@ -1157,7 +1157,11 @@ impl App {
             ctx.data_mut(|d| d.insert_temp(sprung_id(), true));
             return self.zeige(Dialog::Hinweis("Es fehlt noch etwas".into(), m));
         }
-        if self.vorhanden.is_some() { self.zeige(Dialog::Ersetzen) } else { self.schreibe_rechnung() }
+        if self.vorhanden.is_some() || ablage::nur_eingaben_vorhanden(&self.s, &self.e.nummer) {
+            self.zeige(Dialog::Ersetzen)
+        } else {
+            self.schreibe_rechnung()
+        }
     }
 
     fn schreibe_rechnung(&mut self) {
@@ -1903,7 +1907,12 @@ impl App {
     fn dialog_ersetzen(&mut self, ui: &mut egui::Ui, neu: bool) -> bool {
         let mut offen = true;
         dialog_kopf(ui, icon::WARNING_CIRCLE, |p| p.danger, &format!("Rechnung {} ersetzen?", self.e.nummer.trim()));
-        ui.label("Die bisherige Fassung wird überschrieben. Das ist nur in Ordnung, solange die Rechnung noch nicht verschickt ist.");
+        let folge = if self.vorhanden.is_some() {
+            "Die bisherige Fassung wird überschrieben."
+        } else {
+            "Unter dieser Nummer gibt es schon eine Rechnung, ihr PDF ist gelöscht oder liegt in einem anderen Ordner. Ihre gespeicherten Eingaben werden überschrieben."
+        };
+        ui.label(format!("{folge} Das ist nur in Ordnung, solange die Rechnung noch nicht verschickt ist."));
         rust_bausteine::look::buttons(ui, |ui| {
             if haupt(ui, "Ersetzen", neu) {
                 offen = false;
@@ -2520,6 +2529,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&ordner);
         assert!(geaendert);
         assert!(matches!(&app.dialog, Some(Dialog::Fertig(_, dateien)) if dateien[0] == pdf));
+    }
+
+    #[test]
+    fn eingaben_aus_anderem_ordner_nur_nach_rueckfrage() {
+        let ordner = std::env::temp_dir().join(format!("justizbeleg-doppelt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ordner);
+        let ctx = egui::Context::default();
+        let erstellen = |unter: &str, aktenzeichen: &str| {
+            let (s, mut e) = beispiel();
+            (e.nummer, e.aktenzeichen) = ("A-201".into(), aktenzeichen.into());
+            let s = Stammdaten { ordner: ordner.join(unter).display().to_string(), letzte_nummer: "A-200".into(), ..s };
+            let mut app = app_neu(&ctx, s, vec![]);
+            app.e = e;
+            app.erstellen(&ctx);
+            app
+        };
+        let gespeichert = || {
+            let liste = ablage::liste_auffrischen(&ordner.join("alt"), vec![]);
+            liste[0].eingabe.as_ref().unwrap().aktenzeichen.clone()
+        };
+        assert!(matches!(erstellen("alt", "eins").dialog, Some(Dialog::Fertig(..))));
+        // Im selben Ordner schützt schon das PDF.
+        assert!(matches!(erstellen("alt", "zwei").dialog, Some(Dialog::Hinweis(..))));
+        let mut app = erstellen("neu", "zwei");
+        assert_eq!(gespeichert(), "eins");
+        assert!(matches!(app.dialog, Some(Dialog::Ersetzen)) && !ordner.join("neu").exists());
+        assert_eq!(freie_nummer(&app.s), "A-202");
+        app.schreibe_rechnung();
+        assert_eq!(gespeichert(), "zwei");
+        std::fs::remove_dir_all(&ordner).unwrap();
     }
 
     #[test]
