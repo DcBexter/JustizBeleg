@@ -6,7 +6,9 @@ use crate::rechnung::{
 use crate::update::PROGRAMM;
 use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Stroke, vec2};
-use rust_bausteine::look::{Pal, bold, button, danger_button, icon, icon_button, main_button, menu_rows, pal, step};
+use rust_bausteine::look::{
+    Pal, bold, button, danger_button, icon, icon_button, main_button, menu_bar, menu_button, menu_rows, pal, step,
+};
 use rust_decimal::prelude::ToPrimitive;
 use std::path::{Path, PathBuf};
 
@@ -162,8 +164,18 @@ fn grosser_hauptknopf(ui: &mut egui::Ui, text: &str) -> egui::Response {
 
 const GROSS: f32 = 56.0;
 
-/// Schaltfläche im Menüband: großes Symbol, darunter bis zu zwei Zeilen Text.
+/// Kleines Fenster oder große Schrift: Menüband und Fußzeile fassen sich kurz, damit Platz für die Seite bleibt.
+fn eng(ctx: &egui::Context) -> bool {
+    let platz = ctx.content_rect().size();
+    platz.x < 640.0 || platz.y < 400.0
+}
+
+/// Schaltfläche im Menüband: großes Symbol, darunter bis zu zwei Zeilen Text. Im engen Fenster ein Eintrag im Menü.
 fn bandknopf(ui: &mut egui::Ui, zeichen: &str, titel: &str, gewaehlt: bool, an: bool) -> bool {
+    if eng(ui.ctx()) {
+        let knopf = egui::Button::selectable(gewaehlt, format!("{zeichen}  {}", titel.replace('\n', " ")));
+        return ui.add_enabled(an, knopf).clicked();
+    }
     let (rect, r) = ui.allocate_exact_size(vec2(96.0, 84.0), if an { Sense::click() } else { Sense::hover() });
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, an, gewaehlt, titel.replace('\n', " ")));
     let fuellung = if gewaehlt {
@@ -191,6 +203,10 @@ fn bandknopf(ui: &mut egui::Ui, zeichen: &str, titel: &str, gewaehlt: bool, an: 
 }
 
 fn bandgruppe(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)) {
+    if eng(ui.ctx()) {
+        menu_button(ui, titel, inhalt);
+        return;
+    }
     ui.vertical(|ui| {
         let breite = ui
             .horizontal(|ui| {
@@ -1237,6 +1253,9 @@ impl App {
         } else if bandknopf(ui, icon::ARROWS_CLOCKWISE, "Updates\nsuchen", false, true) {
             self.update.look(&ctx);
         }
+        if eng(&ctx) {
+            return self.update_menue(ui, neue);
+        }
         let (rect, r) = ui.allocate_exact_size(vec2(26.0, 84.0), Sense::click());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Weitere Möglichkeiten zum Update"));
         let rahmen = if r.has_focus() { Stroke::new(2.0, pal(ui).accent) } else { Stroke::NONE };
@@ -1260,64 +1279,62 @@ impl App {
             FontId::proportional(16.0),
             pal(ui).accent,
         );
-        egui::Popup::menu(&r).show(|ui| {
-            menu_rows(ui, Some(r.rect), |ui| {
-                if neue && ui.button("Erneut nach Updates suchen").clicked() {
-                    self.update.look(&ctx);
-                }
-                if ui.button("Andere Version installieren …").clicked() {
-                    self.update.list_versions(&ctx);
-                }
-                if ui.button("Was ist neu?").clicked() {
-                    self.update.whats_new(&ctx);
-                }
-            })
-        });
+        egui::Popup::menu(&r).show(|ui| menu_rows(ui, Some(r.rect), |ui| self.update_menue(ui, neue)));
+    }
+
+    fn update_menue(&mut self, ui: &mut egui::Ui, neue: bool) {
+        if neue && ui.button("Erneut nach Updates suchen").clicked() {
+            self.update.look(ui.ctx());
+        }
+        if ui.button("Andere Version installieren …").clicked() {
+            self.update.list_versions(ui.ctx());
+        }
+        if ui.button("Was ist neu?").clicked() {
+            self.update.whats_new(ui.ctx());
+        }
     }
 
     fn menueband(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_top(|ui| {
-            bandgruppe(ui, "Seiten", |ui| {
-                for (seite, zeichen, titel) in [
-                    (Seite::Rechnung, icon::NOTE_PENCIL, "Rechnung\nschreiben"),
-                    (Seite::Liste, icon::FILES, "Meine\nRechnungen"),
-                    (Seite::Empfaenger, icon::ADDRESS_BOOK, "Empfänger"),
-                    (Seite::Daten, icon::USER_CIRCLE, "Meine\nDaten"),
-                ] {
-                    if bandknopf(ui, zeichen, titel, self.seite == seite, true) {
-                        // Eine angefangene Rechnung bleibt stehen, sonst beginnt eine neue.
-                        if seite == Seite::Rechnung && self.e == self.stand {
-                            self.ausfuehren(Danach::Neu(Gericht::default()));
-                        } else if self.seite != seite {
-                            self.gehe_zu(seite);
-                        }
+        bandgruppe(ui, "Seiten", |ui| {
+            for (seite, zeichen, titel) in [
+                (Seite::Rechnung, icon::NOTE_PENCIL, "Rechnung\nschreiben"),
+                (Seite::Liste, icon::FILES, "Meine\nRechnungen"),
+                (Seite::Empfaenger, icon::ADDRESS_BOOK, "Empfänger"),
+                (Seite::Daten, icon::USER_CIRCLE, "Meine\nDaten"),
+            ] {
+                if bandknopf(ui, zeichen, titel, self.seite == seite, true) {
+                    // Eine angefangene Rechnung bleibt stehen, sonst beginnt eine neue.
+                    if seite == Seite::Rechnung && self.e == self.stand {
+                        self.ausfuehren(Danach::Neu(Gericht::default()));
+                    } else if self.seite != seite {
+                        self.gehe_zu(seite);
                     }
                 }
-            });
-            ui.separator();
-            bandgruppe(ui, "Anzeige", |ui| {
-                for (zeichen, titel, schritt) in [
-                    (icon::MAGNIFYING_GLASS_PLUS, "Schrift\ngrößer", SCHRIFT_SCHRITT),
-                    (icon::MAGNIFYING_GLASS_MINUS, "Schrift\nkleiner", -SCHRIFT_SCHRITT),
-                ] {
-                    let neu = neue_schriftgroesse(ui.ctx(), schritt);
-                    if bandknopf(ui, zeichen, titel, false, neu.is_some())
-                        && let Some(neu) = neu
-                    {
-                        ui.ctx().set_zoom_factor(neu);
-                    }
+            }
+        });
+        ui.separator();
+        bandgruppe(ui, "Anzeige", |ui| {
+            for (zeichen, titel, schritt) in [
+                (icon::MAGNIFYING_GLASS_PLUS, "Schrift\ngrößer", SCHRIFT_SCHRITT),
+                (icon::MAGNIFYING_GLASS_MINUS, "Schrift\nkleiner", -SCHRIFT_SCHRITT),
+            ] {
+                let neu = neue_schriftgroesse(ui.ctx(), schritt);
+                if bandknopf(ui, zeichen, titel, false, neu.is_some())
+                    && let Some(neu) = neu
+                {
+                    ui.ctx().set_zoom_factor(neu);
                 }
-            });
-            ui.separator();
-            bandgruppe(ui, "Programm", |ui| {
-                if bandknopf(ui, icon::QUESTION, "Hilfe", false, true) {
-                    self.zeige(Dialog::Hilfe);
-                }
-                if bandknopf(ui, icon::INFO, "Über", false, true) {
-                    self.update.open_about();
-                }
-                self.update_knopf(ui);
-            });
+            }
+        });
+        ui.separator();
+        bandgruppe(ui, "Programm", |ui| {
+            if bandknopf(ui, icon::QUESTION, "Hilfe", false, true) {
+                self.zeige(Dialog::Hilfe);
+            }
+            if bandknopf(ui, icon::INFO, "Über", false, true) {
+                self.update.open_about();
+            }
+            self.update_knopf(ui);
         });
     }
 
@@ -1799,17 +1816,28 @@ impl App {
 
     fn fuss_rechnung(&mut self, ui: &mut egui::Ui) {
         let rechnung = berechne(&self.e);
+        let titel = if self.vorhanden.is_some() { "Änderungen speichern" } else { "Rechnung erstellen" };
+        if eng(ui.ctx()) {
+            let betrag = match rechnung {
+                Ok(r) => fett(format!("Rechnungsbetrag: {}", euro(r.brutto)), 18.0),
+                Err(f) => RichText::new(format!("Noch nicht vollständig. {f}")),
+            };
+            ui.add(egui::Label::new(betrag).truncate());
+            ui.horizontal(|ui| {
+                if main_button(ui, titel).clicked() {
+                    self.erstellen(ui.ctx());
+                }
+                self.verwerfen_knopf(ui, 0.0);
+            });
+            return;
+        }
         ui.horizontal(|ui| {
-            let titel = if self.vorhanden.is_some() { "Änderungen speichern" } else { "Rechnung erstellen" };
             // Rechts die Schaltfläche, links der Betrag: Zuerst rechts belegen, damit nichts überlappt.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if grosser_hauptknopf(ui, titel).clicked() {
                     self.erstellen(ui.ctx());
                 }
-                if self.e != self.stand && ui.add(egui::Button::new("Verwerfen …").min_size(vec2(0.0, GROSS))).clicked()
-                {
-                    self.wechseln(Danach::Neu(Gericht::default()));
-                }
+                self.verwerfen_knopf(ui, GROSS);
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| match rechnung {
                     Ok(r) => {
                         ui.label(fett(format!("Rechnungsbetrag: {}", euro(r.brutto)), 24.0));
@@ -1832,8 +1860,33 @@ impl App {
                 });
             });
         });
+        self.status_zeigen(ui);
+    }
+
+    fn verwerfen_knopf(&mut self, ui: &mut egui::Ui, hoehe: f32) {
+        if self.e != self.stand && ui.add(egui::Button::new("Verwerfen …").min_size(vec2(0.0, hoehe))).clicked() {
+            self.wechseln(Danach::Neu(Gericht::default()));
+        }
+    }
+
+    fn status_zeigen(&self, ui: &mut egui::Ui) {
         if !self.status.is_empty() {
-            ui.label(RichText::new(&self.status).color(pal(ui).good));
+            ui.add(egui::Label::new(RichText::new(&self.status).color(pal(ui).good)).wrap());
+        }
+    }
+
+    /// Im engen Fenster steht der Status oben auf der Seite, unten nähme er ihr den Platz. Ein neuer rollt ins Bild.
+    fn status_oben(&self, ui: &mut egui::Ui, breite: f32) {
+        let zeigen = |ui: &mut egui::Ui| {
+            ui.set_max_width(breite);
+            self.status_zeigen(ui);
+        };
+        let r = ui.scope(zeigen).response;
+        let id = egui::Id::unique("status_oben");
+        let bisher: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
+        if bisher != self.status {
+            ui.data_mut(|d| d.insert_temp(id, self.status.clone()));
+            r.scroll_to_me(None);
         }
     }
 
@@ -1847,7 +1900,9 @@ impl App {
             if button(ui, "Weiter zur Rechnung").clicked() {
                 self.gehe_zu(Seite::Rechnung);
             }
-            ui.label(RichText::new(&self.status).color(pal(ui).good));
+            if !eng(ui.ctx()) {
+                self.status_zeigen(ui);
+            }
         });
     }
 
@@ -2204,7 +2259,11 @@ impl App {
                 let mindestens = if matches!(self.seite, Seite::Rechnung | Seite::Liste) { 860.0 } else { 700.0 };
                 // Einen Punkt Luft: Bei krummen Schriftgrößen rundet egui den Inhalt sonst breiter als das Fenster,
                 // und unten erscheint eine Bildlaufleiste.
-                ui.set_width((ui.available_width().floor() - 1.0).clamp(mindestens, 1560.0));
+                let sicht = ui.available_width().floor() - 1.0;
+                ui.set_width(sicht.clamp(mindestens, 1560.0));
+                if eng(&ctx) {
+                    self.status_oben(ui, sicht);
+                }
                 let schon_da = gezeichneter_fokus(&ctx).is_some();
                 match self.seite {
                     Seite::Einrichtung => self.seite_einrichtung(ui),
@@ -2218,10 +2277,18 @@ impl App {
         // Nicht jeder achtet auf den Scrollbalken: Sagen, dass es weiter unten noch etwas gibt.
         let sicht = bild.inner_rect;
         if bild.state.clamped_offset().y + sicht.height() + 30.0 < bild.content_size.y {
-            let platz = egui::Rect::from_center_size(sicht.center_bottom() - vec2(0.0, 26.0), vec2(300.0, 42.0));
-            let pfeil =
-                egui::Button::new(fett("Weiter nach unten", 17.0).color(pal(ui).card)).fill(grau(ui)).corner_radius(21);
-            if ui.put(platz, pfeil).clicked() {
+            const TEXT: &str = "Weiter nach unten";
+            // Im engen Fenster verdeckt der Text zu viel.
+            let (text, mitte, breite) = if eng(&ctx) {
+                (icon::ARROW_DOWN, sicht.right_bottom() - vec2(26.0, 26.0), 42.0)
+            } else {
+                (TEXT, sicht.center_bottom() - vec2(0.0, 26.0), 300.0)
+            };
+            let platz = egui::Rect::from_center_size(mitte, vec2(breite, 42.0));
+            let pfeil = egui::Button::new(fett(text, 17.0).color(pal(ui).card)).fill(grau(ui)).corner_radius(21);
+            let r = ui.put(platz, pfeil);
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, TEXT));
+            if r.clicked() {
                 self.blaettern = sicht.height() * 0.8;
                 ctx.request_repaint();
             }
@@ -2285,7 +2352,14 @@ impl eframe::App for App {
             |farbe| egui::Frame::new().fill(farbe).inner_margin(egui::Margin::symmetric(step::L as i8, step::S as i8));
         if self.seite != Seite::Einrichtung {
             egui::Panel::top("menueband").frame(leiste(pal(ui).card)).show(ui, |ui| {
-                egui::ScrollArea::horizontal().show(ui, |ui| self.menueband(ui));
+                egui::ScrollArea::horizontal().show(ui, |ui| {
+                    if eng(&ctx) {
+                        menu_bar(ui, |ui| self.menueband(ui));
+                    } else {
+                        ui.horizontal_top(|ui| self.menueband(ui));
+                    }
+                    zum_fokus_rollen(ui, false);
+                });
             });
         }
         if matches!(self.seite, Seite::Rechnung | Seite::Daten) {
@@ -2294,7 +2368,8 @@ impl eframe::App for App {
                 _ => self.fuss_daten(ui),
             });
         }
-        egui::CentralPanel::default().frame(leiste(pal(ui).back).inner_margin(step::L)).show(ui, |ui| {
+        let rand = if eng(&ctx) { step::S } else { step::L };
+        egui::CentralPanel::default().frame(leiste(pal(ui).back).inner_margin(rand)).show(ui, |ui| {
             self.inhalt(ui);
         });
         self.dialog(&ctx);
@@ -2810,5 +2885,51 @@ mod tests {
         let mut app = offen(&Gericht::default());
         schritt(&mut app, taste(egui::Key::Escape));
         assert!(app.dialog.is_none());
+    }
+
+    /// Die Bedienelemente, wie ein Screenreader sie sieht. Vorher `ctx.enable_accesskit()`.
+    fn elemente(aus: egui::FullOutput) -> Vec<egui::accesskit::Node> {
+        aus.platform_output.accesskit_update.unwrap().nodes.into_iter().map(|(_, n)| n).collect()
+    }
+
+    fn element<'a>(alle: &'a [egui::accesskit::Node], name: &str) -> &'a egui::accesskit::Node {
+        alle.iter()
+            .find(|n| n.label() == Some(name) || n.value() == Some(name))
+            .unwrap_or_else(|| panic!("{name} fehlt"))
+    }
+
+    /// Kleinstes Fenster bei größter Schrift
+    const ENG: egui::Vec2 = vec2(380.0, 260.0);
+
+    #[test]
+    fn betrag_und_formular_auch_im_engen_fenster() {
+        let ctx = egui::Context::default();
+        aussehen(&ctx);
+        ctx.enable_accesskit();
+        let (s, e) = beispiel();
+        let mut app = app_neu(&ctx, s, vec![]);
+        app.e = e;
+        (0..5).for_each(|_| _ = zeichne(&ctx, &mut app, ENG, Default::default()));
+        let alle = elemente(zeichne(&ctx, &mut app, ENG, Default::default()));
+        let flaeche = |name| element(&alle, name).bounds().unwrap();
+        let (betrag, knopf) = (flaeche("Rechnungsbetrag: 387,58 €"), flaeche("Rechnung erstellen"));
+        assert!(knopf.y1 <= ENG.y.into() && knopf.x1 <= ENG.x.into(), "{knopf:?}");
+        let formular = betrag.y0 - flaeche("Seiten").y1;
+        assert!(formular > 110.0, "nur {formular} Punkte für das Formular");
+    }
+
+    #[test]
+    fn menueband_rollt_zum_fokus() {
+        let ctx = egui::Context::default();
+        aussehen(&ctx);
+        let (s, _) = beispiel();
+        let mut app = app_neu(&ctx, s, vec![]);
+        let groesse = vec2(760.0, 520.0);
+        for i in 1..=10 {
+            zeichne(&ctx, &mut app, groesse, taste(egui::Key::Tab));
+            (0..20).for_each(|_| _ = zeichne(&ctx, &mut app, groesse, Default::default()));
+            let r = ctx.read_response(ctx.memory(|m| m.focused()).unwrap()).unwrap();
+            assert!(r.interact_rect.width() > r.rect.width() - 1.0, "{i}: {:?} von {:?}", r.interact_rect, r.rect);
+        }
     }
 }
