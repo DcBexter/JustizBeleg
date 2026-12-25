@@ -2243,9 +2243,7 @@ impl App {
                 if neu {
                     r.request_focus();
                 }
-                if let Some(f) = f {
-                    ui.label(RichText::new(f).color(pal(ui).danger));
-                }
+                fehlertext(ui, f);
             });
             ui.end_row();
             let f = (!fehler.is_empty() && g.zeilen().is_empty())
