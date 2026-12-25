@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ablage;
 mod oberflaeche;
 mod pdf;
 mod rechnung;
@@ -7,47 +8,9 @@ mod rechnung;
 mod taskleiste;
 mod update;
 
-use rechnung::{Auslage, Eingabe, Fahrt, Stammdaten, beispiel, berechne, ist_xrechnung, maengel, xml};
+use ablage::speichern;
+use rechnung::{Auslage, Fahrt, Stammdaten, beispiel};
 use std::path::{Path, PathBuf};
-
-/// Dateiname ohne Endung, z. B. `Rechnung_2027-001`.
-fn dateiname(nummer: &str) -> String {
-    let nr: String = nummer.trim().chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
-    format!("Rechnung_{nr}")
-}
-
-/// Schreibt das PDF und, mit Leitweg-ID, das XML. Überschreibt nur, wenn `ersetzen` gesetzt ist.
-fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> Result<Vec<PathBuf>, String> {
-    let m = maengel(s, e);
-    if !m.is_empty() {
-        return Err(m.join("\n"));
-    }
-    let r = berechne(e)?;
-    let name = dateiname(&e.nummer);
-    let xml_datei = ordner.join(format!("{name}.xml"));
-    let mut dateien = vec![(ordner.join(format!("{name}.pdf")), pdf::pdf(s, e, &r)?)];
-    if ist_xrechnung(e) {
-        dateien.push((xml_datei.clone(), xml(s, e, &r).into_bytes()));
-    }
-    std::fs::create_dir_all(ordner)
-        .map_err(|f| format!("Ordner {} lässt sich nicht anlegen: {f}", ordner.display()))?;
-    if !ersetzen && let Some((p, _)) = dateien.iter().find(|(p, _)| p.exists()) {
-        return Err(format!(
-            "{} gibt es schon. Bitte eine neue Rechnungsnummer wählen oder die Rechnung unter „Meine Rechnungen“ ändern.",
-            p.display()
-        ));
-    }
-    for (p, inhalt) in &dateien {
-        rust_bausteine::settings::write(p, inhalt)
-            .map_err(|f| format!("{} lässt sich nicht speichern. Ist die Datei noch geöffnet? ({f})", p.display()))?;
-    }
-    if ersetzen && !ist_xrechnung(e) && xml_datei.exists() {
-        // Sonst läge neben dem neuen PDF noch das XML mit den alten Angaben.
-        std::fs::remove_file(&xml_datei)
-            .map_err(|f| format!("{} ist veraltet, lässt sich aber nicht löschen: {f}", xml_datei.display()))?;
-    }
-    Ok(dateien.into_iter().map(|(p, _)| p).collect())
-}
 
 /// Erzeugt Beispielrechnungen für die Prüfung mit externen Validatoren.
 fn selftest(ordner: &Path) -> Result<(), String> {
@@ -104,28 +67,5 @@ fn main() {
             .set_description(f.to_string())
             .show();
         std::process::exit(1);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ersetzen_nur_ausdruecklich() {
-        let ordner = std::env::temp_dir().join(format!("justizbeleg-test-{}", std::process::id()));
-        let (s, mut e) = beispiel();
-        assert_eq!(speichern(&ordner, &s, &e, false).unwrap().len(), 2);
-        let alt = std::fs::read(ordner.join("Rechnung_2027-001.xml")).unwrap();
-        e.stundensatz = "130,00".into();
-        assert!(speichern(&ordner, &s, &e, false).is_err());
-        assert_eq!(std::fs::read(ordner.join("Rechnung_2027-001.xml")).unwrap(), alt);
-        speichern(&ordner, &s, &e, true).unwrap();
-        assert_ne!(std::fs::read(ordner.join("Rechnung_2027-001.xml")).unwrap(), alt);
-        e.gericht.leitweg_id.clear();
-        speichern(&ordner, &s, &e, true).unwrap();
-        let rest: Vec<_> = std::fs::read_dir(&ordner).unwrap().map(|d| d.unwrap().file_name()).collect();
-        std::fs::remove_dir_all(&ordner).unwrap();
-        assert_eq!(rest, ["Rechnung_2027-001.pdf"]);
     }
 }
