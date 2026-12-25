@@ -653,7 +653,10 @@ fn empfaenger_wahl(ui: &mut egui::Ui, suche: &mut String, alle: &[Gericht], wahl
     } else {
         None
     };
-    let (seite, hoehe) = neben(r.rect, ui.ctx().content_rect(), vec2(breite, 160.0));
+    let schirm = ui.ctx().content_rect();
+    // Das Feld kann breiter sein als das Fenster, dann rollt die Seite auch seitwärts.
+    let breite = breite.min(schirm.width());
+    let (seite, hoehe) = neben(r.rect, schirm, vec2(breite, 160.0));
     let hoehe = hoehe.min(LISTE_HOCH) - klapprand(ui);
     let offen = Popup::from_response(&r)
         .id(r.id.with("liste"))
@@ -663,7 +666,7 @@ fn empfaenger_wahl(ui: &mut egui::Ui, suche: &mut String, alle: &[Gericht], wahl
         .align_alternatives(&[])
         .gap(step::XS)
         .show(|ui| {
-            ui.set_width(breite - ui.spacing().menu_margin.sum().x);
+            ui.set_width(breite - egui::Frame::popup(ui.style()).total_margin().sum().x);
             let treffer = treffer(alle, suche, empfaenger_text);
             if treffer.is_empty() {
                 ui.label("Kein gespeicherter Empfänger passt dazu.");
@@ -3269,21 +3272,25 @@ mod tests {
 
     #[test]
     fn empfaengerliste_verdeckt_nicht_das_suchfeld() {
-        let ctx = egui::Context::default();
-        aussehen(&ctx);
-        ctx.enable_accesskit();
-        let (s, e) = beispiel();
-        let mut app = app_neu(&ctx, Stammdaten { gerichte: vec![e.gericht; 40], ..s }, vec![]);
-        klicke(&ctx, &mut app, KLEIN, "Empfänger suchen");
-        let feld = flaeche(&warte(&ctx, &mut app, KLEIN, Default::default()), "Empfänger suchen").unwrap();
-        let id = ctx.memory(|m| m.focused()).unwrap().with("liste");
-        let liste = ctx.memory(|m| m.area_rect(id)).expect("Liste ist nicht offen");
-        assert!(!liste.intersects(feld) && liste.height() > 150.0, "{liste:?} über {feld:?}");
-        // Mit der Tabulatortaste rollt sie mit.
-        (0..12).for_each(|_| _ = zeichne(&ctx, &mut app, KLEIN, taste(egui::Key::Tab)));
-        warte(&ctx, &mut app, KLEIN, Default::default());
-        let fokus = ctx.read_response(ctx.memory(|m| m.focused()).unwrap()).unwrap().rect;
-        assert!(liste.contains_rect(fokus) && ctx.memory(|m| m.area_rect(id)) == Some(liste), "{fokus:?} in {liste:?}");
+        for (groesse, mindestens) in [(KLEIN, 150.0), (ENG, 100.0)] {
+            let ctx = egui::Context::default();
+            aussehen(&ctx);
+            ctx.enable_accesskit();
+            let (s, e) = beispiel();
+            let mut app = app_neu(&ctx, Stammdaten { gerichte: vec![e.gericht; 40], ..s }, vec![]);
+            klicke(&ctx, &mut app, groesse, "Empfänger suchen");
+            let feld = flaeche(&warte(&ctx, &mut app, groesse, Default::default()), "Empfänger suchen").unwrap();
+            let id = ctx.memory(|m| m.focused()).unwrap().with("liste");
+            let liste = ctx.memory(|m| m.area_rect(id)).expect("Liste ist nicht offen");
+            assert!(!liste.intersects(feld) && liste.height() > mindestens, "{liste:?} über {feld:?}");
+            assert!(egui::Rect::from_min_size(Default::default(), groesse).contains_rect(liste), "{liste:?}");
+            // Mit der Tabulatortaste rollt sie mit.
+            (0..12).for_each(|_| _ = zeichne(&ctx, &mut app, groesse, taste(egui::Key::Tab)));
+            warte(&ctx, &mut app, groesse, Default::default());
+            let fokus = ctx.read_response(ctx.memory(|m| m.focused()).unwrap()).unwrap().rect;
+            assert!(liste.contains_rect(fokus), "{fokus:?} in {liste:?}");
+            assert_eq!(ctx.memory(|m| m.area_rect(id)), Some(liste));
+        }
     }
 
     #[test]
