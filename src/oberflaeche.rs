@@ -330,6 +330,35 @@ fn zum_fehler(ui: &egui::Ui, r: &egui::Response) {
     }
 }
 
+/// Wo eine Auswahl aufklappt, ohne das Feld zu verdecken, und wie hoch sie dort werden darf. Passt `bedarf` nirgends
+/// hin, muss sie rollen.
+fn neben(feld: egui::Rect, schirm: egui::Rect, bedarf: egui::Vec2) -> (egui::RectAlign, f32) {
+    use egui::RectAlign;
+    let (oben, unten) = (feld.top() - schirm.top(), schirm.bottom() - feld.bottom());
+    let seitlich = schirm.height() >= bedarf.y;
+    if unten >= bedarf.y {
+        (RectAlign::BOTTOM_START, unten)
+    } else if oben >= bedarf.y {
+        (RectAlign::TOP_START, oben)
+    } else if seitlich && feld.left() - schirm.left() >= bedarf.x {
+        (RectAlign::LEFT, schirm.height())
+    } else if seitlich && schirm.right() - feld.right() >= bedarf.x {
+        (RectAlign::RIGHT, schirm.height())
+    } else if unten >= oben {
+        (RectAlign::BOTTOM_START, unten)
+    } else {
+        (RectAlign::TOP_START, oben)
+    }
+}
+
+/// Rand einer aufgeklappten Auswahl und Abstand zum Feld
+fn klapprand(ui: &egui::Ui) -> f32 {
+    egui::Frame::popup(ui.style()).total_margin().sum().y + step::S
+}
+
+/// So groß ist der Kalender mit Rand und Abstand.
+const KALENDER: egui::Vec2 = vec2(390.0, 404.0);
+
 /// Datum zum Eintippen, beim Anklicken geht zusätzlich ein Kalender auf.
 fn datum_feld(ui: &mut egui::Ui, wert: &mut String, name: &str, streng: bool) {
     let fehler = fehlt(streng, wert, falsch(wert, datum));
@@ -366,19 +395,30 @@ fn datum_eingabe(ui: &mut egui::Ui, wert: &mut String, name: &str, fehler: Optio
         if befehl.is_some() || r.changed() {
             ui.data_mut(|d| d.remove::<NaiveDate>(monat_id));
         }
-        Popup::from_response(&r)
+        let mut anker = r;
+        anker.rect |= k.rect;
+        let (seite, hoehe) = neben(anker.rect, ui.ctx().content_rect(), KALENDER);
+        let hoehe = hoehe - klapprand(ui);
+        Popup::from_response(&anker)
             .id(id)
             .open_memory(befehl)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .align(seite)
+            .align_alternatives(&[])
+            .gap(step::XS)
             .show(|ui| {
-                let gewaehlt = datum(wert).ok();
-                let heute = chrono::Local::now().date_naive();
-                let mut monat = ui.data(|d| d.get_temp(monat_id)).unwrap_or(gewaehlt.unwrap_or(heute));
-                if let Some(d) = kalender(ui, &mut monat, gewaehlt, heute) {
-                    *wert = datum_text(d);
-                    ui.close();
-                }
-                ui.data_mut(|d| d.insert_temp(monat_id, monat));
+                egui::ScrollArea::vertical().max_height(hoehe).show(ui, |ui| {
+                    let schon_da = gezeichneter_fokus(ui.ctx()).is_some();
+                    let gewaehlt = datum(wert).ok();
+                    let heute = chrono::Local::now().date_naive();
+                    let mut monat = ui.data(|d| d.get_temp(monat_id)).unwrap_or(gewaehlt.unwrap_or(heute));
+                    if let Some(d) = kalender(ui, &mut monat, gewaehlt, heute) {
+                        *wert = datum_text(d);
+                        ui.close();
+                    }
+                    ui.data_mut(|d| d.insert_temp(monat_id, monat));
+                    zum_fokus_rollen(ui, schon_da);
+                });
             });
     });
 }
@@ -397,9 +437,11 @@ fn kalender(
     gewaehlt: Option<NaiveDate>,
     heute: NaiveDate,
 ) -> Option<NaiveDate> {
-    const TAG: egui::Vec2 = vec2(50.0, 36.0);
+    // Bei großer Schrift im kleinen Fenster schmaler, sonst fehlt der Sonntag.
+    let breite = (ui.ctx().content_rect().width() / 7.0 - 2.0 * step::XS).min(50.0);
+    let groesse = vec2(breite, 36.0);
     let mut wahl = None;
-    ui.set_width(7.0 * TAG.x + 6.0 * step::XS);
+    ui.set_width(7.0 * breite + 6.0 * step::XS);
     ui.horizontal(|ui| {
         if icon_button(ui, icon::CARET_LEFT, "Voriger Monat").clicked() {
             *monat = *monat - chrono::Months::new(1);
@@ -414,9 +456,10 @@ fn kalender(
             *monat = *monat + chrono::Months::new(1);
         }
     });
-    egui::Grid::new("tage").spacing([step::XS; 2]).min_col_width(TAG.x).show(ui, |ui| {
+    egui::Grid::new("tage").spacing([step::XS; 2]).min_col_width(breite).show(ui, |ui| {
+        ui.spacing_mut().button_padding.x = 0.0;
         for t in ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"] {
-            ui.add_sized([TAG.x, 24.0], egui::Label::new(RichText::new(t).color(grau(ui))));
+            ui.add_sized([breite, 24.0], egui::Label::new(RichText::new(t).color(grau(ui))));
         }
         ui.end_row();
         for (i, tag) in kalendertage(*monat).enumerate() {
@@ -430,7 +473,7 @@ fn kalender(
             let knopf = egui::Button::new(RichText::new(tag.day().to_string()).color(farbe))
                 .fill(if Some(tag) == gewaehlt { pal(ui).accent } else { pal(ui).card })
                 .stroke(if tag == heute { Stroke::new(2.0, pal(ui).accent) } else { Stroke::NONE });
-            let r = ui.add_sized(TAG, knopf);
+            let r = ui.add_sized(groesse, knopf);
             r.widget_info(|| {
                 egui::WidgetInfo::selected(egui::Role::Button, true, Some(tag) == gewaehlt, datum_text(tag))
             });
@@ -554,6 +597,8 @@ fn zum_fokus_rollen(ui: &mut egui::Ui, schon_da: bool) {
     if !schon_da
         && let Some(f) = gezeichneter_fokus(&ctx)
         && f.gained_focus()
+        // Eine aufgeklappte Auswahl rollt selbst, die Seite dahinter bleibt stehen.
+        && f.layer_id == ui.layer_id()
     {
         ui.scroll_to_rect(f.rect.expand(12.0), None);
     }
@@ -608,17 +653,13 @@ fn empfaenger_wahl(ui: &mut egui::Ui, suche: &mut String, alle: &[Gericht], wahl
     } else {
         None
     };
-    // Die Liste steht über oder unter dem Feld und wird bei wenig Platz kürzer. Sonst läge sie über dem Getippten.
-    let schirm = ui.ctx().content_rect();
-    let (oben, unten) = (r.rect.top() - schirm.top(), schirm.bottom() - r.rect.bottom());
-    let nach_unten = unten >= oben.min(160.0);
-    let hoehe = if nach_unten { unten } else { oben }.min(LISTE_HOCH);
-    let rand = egui::Frame::popup(ui.style()).total_margin().sum().y + step::S;
+    let (seite, hoehe) = neben(r.rect, ui.ctx().content_rect(), vec2(breite, 160.0));
+    let hoehe = hoehe.min(LISTE_HOCH) - klapprand(ui);
     let offen = Popup::from_response(&r)
         .id(r.id.with("liste"))
         .open_memory(befehl)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .align(if nach_unten { egui::RectAlign::BOTTOM_START } else { egui::RectAlign::TOP_START })
+        .align(seite)
         .align_alternatives(&[])
         .gap(step::XS)
         .show(|ui| {
@@ -627,7 +668,8 @@ fn empfaenger_wahl(ui: &mut egui::Ui, suche: &mut String, alle: &[Gericht], wahl
             if treffer.is_empty() {
                 ui.label("Kein gespeicherter Empfänger passt dazu.");
             }
-            egui::ScrollArea::vertical().max_height(hoehe - rand).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(hoehe).show(ui, |ui| {
+                let schon_da = gezeichneter_fokus(ui.ctx()).is_some();
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
                     for (_, g) in treffer {
                         if ui.selectable_label(g == wahl, format!("{} ({})", g.name, g.ort)).clicked() {
@@ -637,6 +679,7 @@ fn empfaenger_wahl(ui: &mut egui::Ui, suche: &mut String, alle: &[Gericht], wahl
                         }
                     }
                 });
+                zum_fokus_rollen(ui, schon_da);
             });
         });
     // Ohne Auswahl soll kein Suchtext stehen bleiben, der wie ein Empfänger aussieht.
@@ -3201,6 +3244,57 @@ mod tests {
         let id = ctx.memory(|m| m.focused()).unwrap().with("liste");
         let liste = ctx.memory(|m| m.area_rect(id)).expect("Liste ist nicht offen");
         assert!(!liste.intersects(feld) && liste.height() > 150.0, "{liste:?} über {feld:?}");
+        // Mit der Tabulatortaste rollt sie mit.
+        (0..12).for_each(|_| _ = zeichne(&ctx, &mut app, KLEIN, taste(egui::Key::Tab)));
+        warte(&ctx, &mut app, KLEIN, Default::default());
+        let fokus = ctx.read_response(ctx.memory(|m| m.focused()).unwrap()).unwrap().rect;
+        assert!(liste.contains_rect(fokus) && ctx.memory(|m| m.area_rect(id)) == Some(liste), "{fokus:?} in {liste:?}");
+    }
+
+    #[test]
+    fn kalender_verdeckt_nicht_das_datum() {
+        for groesse in [KLEIN, vec2(800.0, 450.0), ENG] {
+            let ctx = egui::Context::default();
+            aussehen(&ctx);
+            ctx.enable_accesskit();
+            let (s, e) = beispiel();
+            // Ohne JVEG steht in jeder Zeile ein Datum, auch weit unten.
+            let mut app = app_neu(&ctx, Stammdaten { ohne_jveg: true, ..s }, vec![]);
+            app.e = Eingabe { jveg: false, ..e };
+            let mut gesehen = 0;
+            for _ in 0..60 {
+                zeichne(&ctx, &mut app, groesse, taste(egui::Key::Tab));
+                let bild = zeichne(&ctx, &mut app, groesse, Default::default()).platform_output;
+                let alle = bild.accesskit_update.unwrap();
+                let fokus = alle.nodes.iter().find(|(id, _)| *id == alle.focus);
+                let Some(name) = fokus.and_then(|(_, n)| n.label()?.strip_prefix("Kalender, ")) else { continue };
+                gesehen += 1;
+                // Oben und in der untersten Zeile
+                if gesehen == 2 || gesehen == 3 {
+                    continue;
+                }
+                let id = ctx.memory(|m| m.focused()).unwrap();
+                let alle = warte(&ctx, &mut app, groesse, taste(egui::Key::Enter));
+                let klappe = || {
+                    let id = ctx.viewport(|v| v.this_pass.layers.values().flat_map(|l| l.open_popups.clone()).next());
+                    ctx.memory(|m| m.area_rect(id.expect("Kalender ist nicht offen"))).unwrap()
+                };
+                let vorher = klappe();
+                let feld = flaeche(&alle, name).unwrap();
+                assert!(!vorher.intersects(feld), "{name} bei {groesse}: {vorher:?} über {feld:?}");
+                assert!(vorher.width() <= KALENDER.x.min(groesse.x) && vorher.height() <= KALENDER.y, "{vorher:?}");
+                // Auch wenn er rollt, ist der Tag mit dem Fokus ganz zu sehen und die Seite dahinter bleibt stehen.
+                (0..12).for_each(|_| _ = zeichne(&ctx, &mut app, groesse, taste(egui::Key::Tab)));
+                warte(&ctx, &mut app, groesse, Default::default());
+                let tag = ctx.read_response(ctx.memory(|m| m.focused()).unwrap()).unwrap();
+                assert!(vorher.contains_rect(tag.rect), "{name} bei {groesse}: {:?} in {vorher:?}", tag.rect);
+                assert_eq!(klappe(), vorher);
+                warte(&ctx, &mut app, groesse, taste(egui::Key::Escape));
+                // Esc nimmt auch den Fokus weg.
+                ctx.memory_mut(|m| m.request_focus(id));
+            }
+            assert!(gesehen >= 4, "{gesehen} bei {groesse}");
+        }
     }
 
     #[test]
