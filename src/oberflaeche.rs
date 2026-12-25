@@ -3038,6 +3038,7 @@ mod tests {
     #[test]
     fn fehlender_rechnungsordner_wird_gemeldet() {
         let ordner = std::env::temp_dir().join(format!("justizbeleg-weg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ordner);
         let (s, mut e) = beispiel();
         e.nummer = "2027-301".into();
         let ctx = egui::Context::default();
@@ -3428,6 +3429,7 @@ mod tests {
     #[test]
     fn rueckgaengig_holt_nichts_aus_einer_anderen_rechnung() {
         let ordner = std::env::temp_dir().join(format!("justizbeleg-weg-{}-neu", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ordner);
         let ctx = egui::Context::default();
         let (s, e) = beispiel();
         let gespeichert = Eingabe { nummer: "2027-801".into(), ..e.clone() };

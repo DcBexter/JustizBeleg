@@ -485,6 +485,7 @@ mod tests {
     #[test]
     fn liste_merkt_aenderungen() {
         let ordner = std::env::temp_dir().join(format!("justizbeleg-liste-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ordner);
         let eingaben = ordner.join("eingaben");
         std::fs::create_dir_all(&eingaben).unwrap();
         let (_, mut e) = beispiel();
@@ -634,6 +635,7 @@ mod tests {
     #[test]
     fn ersetzen_nur_ausdruecklich() {
         let ordner = std::env::temp_dir().join(format!("justizbeleg-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ordner);
         let (s, mut e) = beispiel();
         assert_eq!(speichern(&ordner, &s, &e, false).unwrap().len(), 2);
         let alt = std::fs::read(ordner.join("Rechnung_2027-001.xml")).unwrap();
