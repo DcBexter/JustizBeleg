@@ -309,7 +309,7 @@ pub fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> 
     let name = dateiname(&e.nummer);
     let (pdf, xml_datei) = (ordner.join(format!("{name}.pdf")), ordner.join(format!("{name}.xml")));
     let pdf_inhalt = crate::pdf::pdf(s, e, &r)?;
-    let xml_inhalt = ist_xrechnung(e).then(|| xml(s, e, &r));
+    let xml_inhalt = ist_xrechnung(e).then(|| xml(s, e, &r).into_bytes());
     std::fs::create_dir_all(ordner)
         .map_err(|f| format!("Der Ordner {} lässt sich nicht anlegen. {}", ordner.display(), grund(f)))?;
     let mut dateien = vec![pdf.clone()];
@@ -320,48 +320,49 @@ pub fn speichern(ordner: &Path, s: &Stammdaten, e: &Eingabe, ersetzen: bool) -> 
             p.display()
         ));
     }
-    // Das PDF kommt zuletzt: Bis dahin ist die bisherige Rechnung noch vollständig da und das XML lässt sich zurücknehmen.
-    let beiseite = if ersetzen { beiseitelegen(&xml_datei)? } else { None };
-    let mut xml_neu = false;
-    let fertig = xml_inhalt
-        .map_or(Ok(()), |x| schreiben(&xml_datei, x.as_bytes()).inspect(|()| xml_neu = true))
-        .and_then(|()| schreiben(&pdf, &pdf_inhalt));
-    let Err(fehler) = fertig else {
-        if let Some(alt) = beiseite {
-            let _ = std::fs::remove_file(alt);
-        }
-        return Ok(dateien);
-    };
-    let zurueck = match &beiseite {
-        Some(alt) => std::fs::rename(alt, &xml_datei).map_err(|f| {
-            format!("Das bisherige XML heißt jetzt {}. Bitte in {name}.xml umbenennen. {}", alt.display(), grund(f))
-        }),
-        None if xml_neu => std::fs::remove_file(&xml_datei).map_err(|f| {
-            format!("{} gehört zu keiner gespeicherten Rechnung. Bitte löschen. {}", xml_datei.display(), grund(f))
-        }),
-        None => Ok(()),
-    };
-    Err(match zurueck {
-        Ok(()) => fehler,
-        Err(f) => format!("{fehler}\n\n{f}"),
-    })
+    // Das PDF kommt zuletzt: Nie liegt ein neues neben einem alten XML. Klappt es nicht, kommt das bisherige XML zurück.
+    let bisher = geduldig(|| std::fs::read(&xml_datei))
+        .map_err(|f| format!("{} lässt sich nicht lesen. {}", xml_datei.display(), grund(f)))?;
+    xml_ablegen(&xml_datei, xml_inhalt.as_deref())?;
+    schreiben(&pdf, &pdf_inhalt).map_err(|fehler| zuruecknehmen(&xml_datei, bisher.as_deref(), fehler))?;
+    Ok(dateien)
 }
 
 fn schreiben(p: &Path, inhalt: &[u8]) -> Result<(), String> {
     settings::write(p, inhalt).map_err(|f| format!("{} lässt sich nicht speichern. {}", p.display(), grund(f)))
 }
 
-/// Gibt der Datei einen anderen Namen, bis die neue Fassung steht. Umbenennen klappt auch auf einem vollen Laufwerk.
-fn beiseitelegen(p: &Path) -> Result<Option<PathBuf>, String> {
-    if !p.is_file() {
-        return Ok(None);
+/// Ohne Inhalt soll danach kein XML da sein.
+fn xml_ablegen(p: &Path, inhalt: Option<&[u8]>) -> Result<(), String> {
+    match inhalt {
+        Some(x) => schreiben(p, x),
+        None => geduldig(|| std::fs::remove_file(p))
+            .map(|_| ())
+            .map_err(|f| format!("{} lässt sich nicht löschen. {}", p.display(), grund(f))),
     }
-    // Eine liegen gebliebene Fassung ist vielleicht die einzige, sie bleibt.
-    let name = |i: u32| p.with_extension(if i == 1 { "xml.bisher".into() } else { format!("xml.bisher-{i}") });
-    let frei = (1..).map(name).find(|p| !p.exists()).unwrap_or_default();
-    std::fs::rename(p, &frei)
-        .map_err(|f| format!("{} lässt sich nicht ersetzen. {}", p.display(), grund(f)))
-        .map(|()| Some(frei))
+}
+
+/// Die Meldung zum gescheiterten PDF. Geht auch das nicht, steckt das bisherige XML noch im bisherigen PDF.
+fn zuruecknehmen(p: &Path, bisher: Option<&[u8]>, fehler: String) -> String {
+    match xml_ablegen(p, bisher) {
+        Ok(()) => fehler,
+        Err(f) => {
+            format!("{fehler}\n\nPDF und XML passen jetzt nicht zusammen. Bitte unbedingt noch einmal speichern. {f}")
+        }
+    }
+}
+
+/// So geduldig wie `settings::write`: Ein Virenscanner hält eine Datei nur kurz fest. `None`, wenn es sie nicht gibt.
+fn geduldig<T>(mut versuch: impl FnMut() -> std::io::Result<T>) -> std::io::Result<Option<T>> {
+    let mut weitere = 4;
+    loop {
+        match versuch() {
+            Err(f) if f.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(_) if weitere > 0 => weitere -= 1,
+            ergebnis => return ergebnis.map(Some),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 pub struct Statistik {
@@ -586,7 +587,7 @@ mod tests {
         let (s, alt) = beispiel();
         let dateien = speichern(&ordner, &s, &alt, false).unwrap();
         let vorher = inhalt(&ordner);
-        let mit_xml = Eingabe { stundensatz: "130,00".into(), ..alt };
+        let mit_xml = Eingabe { stundensatz: "130,00".into(), ..alt.clone() };
         let mut ohne_xml = mit_xml.clone();
         ohne_xml.gericht.leitweg_id.clear();
         for e in [&mit_xml, &ohne_xml] {
@@ -594,32 +595,35 @@ mod tests {
                 let offen = sperren(p).unwrap();
                 let text = speichern(&ordner, &s, e, true).unwrap_err();
                 drop(offen);
-                assert!(text.contains(&p.display().to_string()) && !text.contains("bisher"), "{text}");
+                assert!(text.contains(&p.display().to_string()) && !text.contains("noch einmal"), "{text}");
                 assert!(inhalt(&ordner) == vorher, "{:?}", inhalt(&ordner).keys());
             }
         }
-        // Lässt sich auch das XML nicht zurücklegen, ist es noch da und die Meldung nennt den Ort.
-        let beiseite = ordner.join("Rechnung_2027-001.xml.bisher");
-        let offen = sperren(&dateien[0]).unwrap();
-        let (text, halten) = std::thread::scope(|faden| {
-            // Das PDF versucht das Programm mehrmals, so lange ist Zeit.
-            let halten = faden.spawn(|| {
-                (0..2000).find_map(|_| {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                    sperren(&beiseite).ok()
-                })
-            });
-            (speichern(&ordner, &s, &mit_xml, true).unwrap_err(), halten.join().unwrap())
-        });
-        drop((offen, halten));
-        assert!(text.contains(&beiseite.display().to_string()), "{text}");
-        let jetzt = inhalt(&ordner);
-        assert_eq!(jetzt["Rechnung_2027-001.pdf"], vorher["Rechnung_2027-001.pdf"]);
-        assert_eq!(jetzt["Rechnung_2027-001.xml.bisher"], vorher["Rechnung_2027-001.xml"]);
-        // Der nächste Versuch überschreibt sie nicht.
-        speichern(&ordner, &s, &mit_xml, true).unwrap();
-        assert_eq!(inhalt(&ordner)["Rechnung_2027-001.xml.bisher"], vorher["Rechnung_2027-001.xml"]);
+        // Lässt sich auch das bisherige XML nicht zurücklegen, sagt die Meldung, was zu tun ist.
+        let xml = &dateien[1];
+        std::fs::write(xml, "neu").unwrap();
+        let offen = sperren(xml).unwrap();
+        let text = zuruecknehmen(xml, Some(b"alt"), "PDF gesperrt".into());
+        drop(offen);
+        assert!(text.starts_with("PDF gesperrt\n\n") && text.contains("noch einmal speichern"), "{text}");
+        // Danach passt wieder alles zusammen, auch mit der bisherigen Fassung.
+        speichern(&ordner, &s, &alt, true).unwrap();
+        assert_eq!(inhalt(&ordner)["Rechnung_2027-001.xml"], vorher["Rechnung_2027-001.xml"]);
         std::fs::remove_dir_all(&ordner).unwrap();
+    }
+
+    #[test]
+    fn kurz_gesperrte_datei_scheitert_nicht() {
+        let nach = |fehler: ErrorKind, n: u32| {
+            let mut versuche = 0;
+            geduldig(|| {
+                versuche += 1;
+                if versuche > n { Ok(versuche) } else { Err(fehler.into()) }
+            })
+        };
+        assert_eq!(nach(ErrorKind::PermissionDenied, 4).unwrap(), Some(5));
+        assert!(nach(ErrorKind::PermissionDenied, 5).is_err());
+        assert_eq!(nach(ErrorKind::NotFound, 1).unwrap(), None);
     }
 
     #[test]
