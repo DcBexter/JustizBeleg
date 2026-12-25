@@ -231,6 +231,12 @@ fn wahlknopf(ui: &mut egui::Ui, gewaehlt: bool, text: &str, breite: f32) -> bool
     r.clicked()
 }
 
+/// Gleiche Schaltflächen und Felder in mehreren Zeilen unterscheidet ein Screenreader nur am Namen.
+fn benennen(r: egui::Response, name: impl FnOnce() -> String) -> egui::Response {
+    r.ctx.accesskit_node_builder(r.id, |n| n.set_label(name()));
+    r
+}
+
 fn bandgruppe(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::Ui)) {
     if eng(ui.ctx()) {
         menu_button(ui, titel, inhalt);
@@ -440,7 +446,7 @@ fn kalender(
 }
 
 /// Getrennte Felder für Stunden und Minuten, gespeichert als „Std:Min“.
-fn zeit_feld(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id, streng: bool) {
+fn zeit_feld(ui: &mut egui::Ui, wert: &mut String, zeile: usize, streng: bool) {
     let (h, m) = wert.split_once(':').unwrap_or((wert, ""));
     let (mut h, mut m) = (h.to_string(), m.to_string());
     let fehler = match minuten(wert) {
@@ -449,9 +455,11 @@ fn zeit_feld(ui: &mut egui::Ui, wert: &mut String, titel: egui::Id, streng: bool
     };
     let felder = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = step::S;
-        let rh = feld(ui, &mut h, "0", 56.0, fehler.clone()).labelled_by(titel);
+        let rh = feld(ui, &mut h, "0", 56.0, fehler.clone());
+        let rh = benennen(rh, || format!("Dauer, Stunden, Tätigkeit {zeile}"));
         ui.label("Std.");
-        let rm = feld(ui, &mut m, "00", 56.0, fehler.clone()).labelled_by(titel);
+        let rm = feld(ui, &mut m, "00", 56.0, fehler.clone());
+        let rm = benennen(rm, || format!("Dauer, Minuten, Tätigkeit {zeile}"));
         ui.label("Min.");
         if rh.changed() || rm.changed() {
             // Wer aus Gewohnheit „0:55“ tippt, landet nach dem Doppelpunkt im Minutenfeld.
@@ -767,15 +775,22 @@ fn listenzeile(ui: &mut egui::Ui, x: &Eintrag, oeffnen: &mut Option<PathBuf>, zi
         }
     }
     spalte(ui, LISTE_BREITEN[3], &x.betrag);
-    if button(ui, "Ansehen").clicked() {
+    let knopf = |ui: &mut egui::Ui, text: &str| {
+        let r = button(ui, text);
+        benennen(r, || match &x.eingabe {
+            Some(e) => format!("{text}, {}", e.nummer),
+            None => format!("{text}, {}", x.pdf.file_stem().unwrap_or_default().to_string_lossy()),
+        })
+    };
+    if knopf(ui, "Ansehen").clicked() {
         *oeffnen = Some(x.pdf.clone());
     }
     if let Some(e) = &x.eingabe {
-        if button(ui, "Ändern").on_hover_text("Fehler in einer noch nicht verschickten Rechnung korrigieren").clicked()
+        if knopf(ui, "Ändern").on_hover_text("Fehler in einer noch nicht verschickten Rechnung korrigieren").clicked()
         {
             *ziel = Some(Danach::Bearbeiten(Box::new(e.clone()), x.pdf.clone()));
         }
-        if button(ui, "Als Vorlage").on_hover_text("Neue Rechnung mit denselben Angaben beginnen").clicked() {
+        if knopf(ui, "Als Vorlage").on_hover_text("Neue Rechnung mit denselben Angaben beginnen").clicked() {
             *ziel = Some(Danach::Vorlage(Box::new(e.clone())));
         }
     }
@@ -898,10 +913,11 @@ fn mit_titel<R>(ui: &mut egui::Ui, titel: &str, inhalt: impl FnOnce(&mut egui::U
     .inner
 }
 
-fn taetigkeit_feld(ui: &mut egui::Ui, t: &mut Termin, breite: f32, titel: egui::Id, streng: bool, jveg: bool) {
+fn taetigkeit_feld(ui: &mut egui::Ui, t: &mut Termin, breite: f32, zeile: usize, streng: bool, jveg: bool) {
     let f = (streng && jveg && t.tag_fehlt()).then(|| "Bitte „…“ durch das Datum ersetzen".into());
     let f = fehlt(streng, &t.text, f);
-    feld(ui, &mut t.text, "z. B. Ortsbesichtigung", breite, f.clone()).labelled_by(titel);
+    let r = feld(ui, &mut t.text, "z. B. Ortsbesichtigung", breite, f.clone());
+    benennen(r, || format!("Was wurde gemacht?, Tätigkeit {zeile}"));
     fehlertext(ui, f);
 }
 
@@ -1080,7 +1096,8 @@ fn auslage_zeile(ui: &mut egui::Ui, i: usize, a: &mut Auslage, textbreite: f32, 
                 .response
                 .labelled_by(l);
         });
-        mit_titel(ui, "", |ui, _| button(ui, "Entfernen").clicked())
+        let r = mit_titel(ui, "", |ui, _| button(ui, "Entfernen"));
+        benennen(r, || format!("Entfernen, Auslage {}", i + 1)).clicked()
     });
     for (titel, f) in fehler {
         fehlertext(ui, f.map(|f| format!("{titel}: {f}")));
@@ -1566,9 +1583,12 @@ impl App {
             if !e.termine.is_empty() {
                 egui::Grid::new("termine").num_columns(4).spacing([step::L, step::S]).show(ui, |ui| {
                     let kd = (!e.jveg).then(|| ui.label(fett("Datum", 16.0)).id);
-                    let k = ["Was wurde gemacht?", "Dauer"].map(|k| ui.label(fett(k, 16.0)).id);
+                    for k in ["Was wurde gemacht?", "Dauer"] {
+                        ui.label(fett(k, 16.0));
+                    }
                     ui.end_row();
                     for (i, t) in e.termine.iter_mut().enumerate() {
+                        let zeile = i + 1;
                         // Steht unter einem Feld ein Fehler, bleiben die anderen in der Zeile oben.
                         if let Some(kd) = kd {
                             ui.vertical(|ui| {
@@ -1576,10 +1596,13 @@ impl App {
                                 datum_feld(ui, &mut t.datum, kd, streng);
                             });
                         }
-                        ui.vertical(|ui| taetigkeit_feld(ui, t, textbreite, k[0], streng, e.jveg));
-                        ui.vertical(|ui| zeit_feld(ui, &mut t.arbeit, k[1], streng));
-                        if entfernbar && ui.vertical(|ui| button(ui, "Entfernen").clicked()).inner {
-                            weg = Some(i);
+                        ui.vertical(|ui| taetigkeit_feld(ui, t, textbreite, zeile, streng, e.jveg));
+                        ui.vertical(|ui| zeit_feld(ui, &mut t.arbeit, zeile, streng));
+                        if entfernbar {
+                            let r = ui.vertical(|ui| button(ui, "Entfernen")).inner;
+                            if benennen(r, || format!("Entfernen, Tätigkeit {zeile}")).clicked() {
+                                weg = Some(i);
+                            }
                         }
                         ui.end_row();
                     }
@@ -1736,13 +1759,17 @@ impl App {
                         hinweis(ui, format!("Leitweg-ID {}", g.leitweg_id));
                     }
                 });
-                if button(ui, "Rechnung schreiben").clicked() {
+                let knopf = |ui: &mut egui::Ui, text: &str| {
+                    let r = button(ui, text);
+                    benennen(r, || format!("{text}, {}", g.name)).clicked()
+                };
+                if knopf(ui, "Rechnung schreiben") {
                     ziel = Some(Danach::Neu((*g).clone()));
                 }
-                if button(ui, "Ändern …").clicked() {
+                if knopf(ui, "Ändern …") {
                     dialog = Some(Dialog::Empfaenger(Some(i), (*g).clone(), vec![]));
                 }
-                if button(ui, "Löschen …").clicked() {
+                if knopf(ui, "Löschen …") {
                     dialog = Some(Dialog::Loeschen(i));
                 }
             });
@@ -3209,14 +3236,37 @@ mod tests {
         let mut app = app_neu(&ctx, s, vec![]);
         app.e = e.clone();
         // Zweimal, wie bei einem Doppelklick aus Versehen
-        klicke(&ctx, &mut app, HOCH, "Entfernen");
-        klicke(&ctx, &mut app, HOCH, "Entfernen");
+        klicke(&ctx, &mut app, HOCH, "Entfernen, Tätigkeit 1");
+        klicke(&ctx, &mut app, HOCH, "Entfernen, Tätigkeit 1");
         assert_eq!(app.e.termine.len(), 1);
         klicke(&ctx, &mut app, HOCH, "Rückgängig");
         klicke(&ctx, &mut app, HOCH, "Rückgängig");
         assert!(app.e == e);
-        klicke(&ctx, &mut app, HOCH, "Entfernen");
+        klicke(&ctx, &mut app, HOCH, "Entfernen, Tätigkeit 1");
         app.ausfuehren(Danach::Neu(Gericht::default()));
         assert!(app.termine_weg.is_empty());
+    }
+
+    #[test]
+    fn schaltflaechen_je_zeile_haben_eigene_namen() {
+        let ctx = egui::Context::default();
+        aussehen(&ctx);
+        ctx.enable_accesskit();
+        let (s, e) = beispiel();
+        let gerichte = ["Landgericht", "Amtsgericht"].map(|n| Gericht { name: n.into(), ..e.gericht.clone() }).into();
+        let liste = ["2027-001", "2027-002"]
+            .map(|n| Eintrag::neu(format!("{n}.pdf").into(), Some(Eingabe { nummer: n.into(), ..e.clone() }), None))
+            .into();
+        let mut app = app_neu(&ctx, Stammdaten { gerichte, ..s }, liste);
+        app.e = e;
+        for seite in [Seite::Rechnung, Seite::Liste, Seite::Empfaenger] {
+            app.seite = seite;
+            let alle = warte(&ctx, &mut app, HOCH, Default::default());
+            let mut namen: Vec<_> = alle.iter().filter(|n| n.role() == egui::accesskit::Role::Button).collect();
+            namen.sort_by_key(|n| n.label());
+            for paar in namen.windows(2) {
+                assert_ne!(paar[0].label(), paar[1].label());
+            }
+        }
     }
 }
