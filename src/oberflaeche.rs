@@ -2186,8 +2186,11 @@ impl App {
             ctx.request_screenshot(move |bild: std::sync::Arc<egui::ColorImage>| {
                 let [breite, hoehe] = bild.resolution().map(|n| n as u32);
                 let art = image::ExtendedColorType::Rgba8;
-                let ergebnis = image::save_buffer(&datei, bild.as_raw(), breite, hoehe, art);
-                std::process::exit(ergebnis.is_err() as i32);
+                if let Err(f) = image::save_buffer(&datei, bild.as_raw(), breite, hoehe, art) {
+                    eprintln!("{} lässt sich nicht speichern: {f}", datei.display());
+                    std::process::exit(1);
+                }
+                std::process::exit(0);
             });
         }
         ctx.request_repaint();
