@@ -1317,7 +1317,8 @@ impl App {
                 }
                 let e = self.e.clone();
                 let gesichert = ablage::eingabe_speichern(&e);
-                self.ausfuehren(Danach::Neu(Gericht::default()));
+                self.stand = leere_eingabe(&self.s);
+                (self.e, self.vorhanden, self.streng) = (self.stand.clone(), None, false);
                 self.gehe_zu(Seite::Liste);
                 // Die neue Rechnung soll zu sehen sein, auch mit einem Datum aus dem Vorjahr.
                 self.jahr = Some(datum(&e.datum).ok().map(|d| d.year()));
