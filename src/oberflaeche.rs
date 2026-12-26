@@ -4,8 +4,8 @@ use crate::rechnung::{
     leitweg_ok, maengel, maengel_daten, mail_ok, minuten, schreibgebuehr, telefon_ok, ust_id_ok, zahl, zeit_text,
 };
 use crate::update::PROGRAMM;
-use chrono::{Datelike, NaiveDate};
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Stroke, vec2};
+use jiff::{ToSpan, ZonedDateTime, civil::Date};
 use rust_bausteine::look::{
     BandButton, Pal, band_group, bold, button, danger_button, icon, icon_button, main_button, menu_bar, menu_rows, pal,
     step,
@@ -330,7 +330,7 @@ fn datum_eingabe(ui: &mut egui::Ui, wert: &mut String, name: &str, fehler: Optio
         };
         // Beim Öffnen und beim Tippen zum eingetragenen Datum blättern.
         if befehl.is_some() || r.changed() {
-            ui.data_mut(|d| d.remove::<NaiveDate>(monat_id));
+            ui.data_mut(|d| d.remove::<Date>(monat_id));
         }
         let mut anker = r;
         anker.rect |= k.rect;
@@ -347,7 +347,7 @@ fn datum_eingabe(ui: &mut egui::Ui, wert: &mut String, name: &str, fehler: Optio
                 egui::ScrollArea::vertical().max_height(hoehe).show(ui, |ui| {
                     let schon_da = gezeichneter_fokus(ui.ctx()).is_some();
                     let gewaehlt = datum(wert).ok();
-                    let heute = chrono::Local::now().date_naive();
+                    let heute = ZonedDateTime::now().date();
                     let mut monat = ui.data(|d| d.get_temp(monat_id)).unwrap_or(gewaehlt.unwrap_or(heute));
                     if let Some(d) = kalender(ui, &mut monat, gewaehlt, heute) {
                         *wert = datum_text(d);
@@ -361,19 +361,14 @@ fn datum_eingabe(ui: &mut egui::Ui, wert: &mut String, name: &str, fehler: Optio
 }
 
 /// Sechs Wochen ab dem Montag vor dem Monatsersten.
-fn kalendertage(monat: NaiveDate) -> impl Iterator<Item = NaiveDate> {
-    let erster = monat.with_day(1).unwrap_or(monat);
-    let montag = erster - chrono::Days::new(erster.weekday().num_days_from_monday().into());
-    montag.iter_days().take(42)
+fn kalendertage(monat: Date) -> impl Iterator<Item = Date> {
+    let erster = monat.first_of_month();
+    let montag = erster - erster.weekday().to_monday_zero_offset().days();
+    montag.series(1.day()).take(42)
 }
 
 /// Monatsblatt, liefert den angeklickten Tag.
-fn kalender(
-    ui: &mut egui::Ui,
-    monat: &mut NaiveDate,
-    gewaehlt: Option<NaiveDate>,
-    heute: NaiveDate,
-) -> Option<NaiveDate> {
+fn kalender(ui: &mut egui::Ui, monat: &mut Date, gewaehlt: Option<Date>, heute: Date) -> Option<Date> {
     // Bei großer Schrift im kleinen Fenster schmaler, sonst fehlt der Sonntag.
     let breite = (ui.ctx().content_rect().width() / 7.0 - 2.0 * step::XS).min(50.0);
     let groesse = vec2(breite, 36.0);
@@ -381,16 +376,16 @@ fn kalender(
     ui.set_width(7.0 * breite + 6.0 * step::XS);
     ui.horizontal(|ui| {
         if icon_button(ui, icon::CARET_LEFT, "Voriger Monat").clicked() {
-            *monat = *monat - chrono::Months::new(1);
+            *monat -= 1.month();
         }
         let hoehe = ui.spacing().interact_size.y;
         let platz = vec2(ui.available_width() - hoehe - step::S, hoehe);
         ui.add_sized(
             platz,
-            egui::Label::new(fett(format!("{} {}", MONATE[monat.month0() as usize], monat.year()), 18.0)),
+            egui::Label::new(fett(format!("{} {}", MONATE[monat.month() as usize - 1], monat.year()), 18.0)),
         );
         if icon_button(ui, icon::CARET_RIGHT, "Nächster Monat").clicked() {
-            *monat = *monat + chrono::Months::new(1);
+            *monat += 1.month();
         }
     });
     egui::Grid::new("tage").spacing([step::XS; 2]).min_col_width(breite).show(ui, |ui| {
@@ -1347,7 +1342,7 @@ impl App {
                 self.formular_leeren();
                 self.gehe_zu(Seite::Liste);
                 // Die neue Rechnung soll zu sehen sein, auch mit einem Datum aus dem Vorjahr.
-                self.jahr = Some(datum(&e.datum).ok().map(|d| d.year()));
+                self.jahr = Some(datum(&e.datum).ok().map(|d| d.year().into()));
                 match gesichert {
                     // Ein Fehler beim Speichern der eigenen Angaben geht vor.
                     Ok(()) if self.dialog.is_some() => {}

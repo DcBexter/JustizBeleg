@@ -2,7 +2,6 @@
 
 use crate::rechnung::{Eingabe, Stammdaten, berechne, datum, euro, ist_xrechnung, maengel, naechste_nummer, xml};
 use crate::update::PROGRAMM;
-use chrono::Datelike;
 use rust_bausteine::settings::{self, Problem};
 use rust_decimal::Decimal;
 use std::collections::{BTreeMap, HashMap};
@@ -55,7 +54,7 @@ impl Eintrag {
             steuer: r.steuer,
             minuten: r.zeit.map_or(0, |z| z.abgerechnet),
         });
-        let monat = eingabe.as_ref().and_then(|e| datum(&e.datum).ok()).map(|d| (d.year(), d.month()));
+        let monat = eingabe.as_ref().and_then(|e| datum(&e.datum).ok()).map(|d| (d.year().into(), d.month() as u32));
         let text = match &eingabe {
             // Der Betrag auch ohne Tausenderpunkt
             Some(e) => format!("{} {} {} {} {}", e.nummer, e.datum, e.gericht.name, betrag, betrag.replace('.', "")),
@@ -275,7 +274,7 @@ fn nicht_lesbar(was: &str, problem: Problem) -> String {
 
 /// Fortlaufend nach der letzten Rechnung, ohne eine schon vergebene Nummer zu wiederholen.
 pub fn freie_nummer(s: &Stammdaten) -> String {
-    let jahr = chrono::Local::now().year();
+    let jahr = jiff::ZonedDateTime::now().year().into();
     let mut nummer = naechste_nummer(&s.letzte_nummer, jahr);
     while pdf_vorhanden(s, &nummer) || nur_reste_vorhanden(s, &nummer) {
         nummer = naechste_nummer(&nummer, jahr);

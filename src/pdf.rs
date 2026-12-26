@@ -3,7 +3,6 @@
 use crate::rechnung::{
     Eingabe, Rechnung, Stammdaten, Zeit, datum, datum_text, euro, faellig, ist_xrechnung, minuten, xml, zeit_text,
 };
-use chrono::{Datelike, Local, Timelike};
 use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
 use krilla::color::rgb;
 use krilla::configure::{Archival, ConfigurationBuilder};
@@ -391,8 +390,8 @@ fn zeichne(seiten: Vec<Vec<Element>>, s: &Stammdaten, e: &Eingabe, r: &Rechnung)
         seite.finish();
     }
 
-    let jetzt = Local::now();
-    let versatz = jetzt.offset().local_minus_utc() / 60;
+    let jetzt = jiff::ZonedDateTime::now();
+    let versatz = jetzt.offset().seconds() / 60;
     let zeitpunkt = DateTime::new(jetzt.year() as u16)
         .month(jetzt.month() as u8)
         .day(jetzt.day() as u8)
