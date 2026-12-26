@@ -15,7 +15,7 @@ Schreibt [E-Rechnungen](https://e-rechnung-bund.de/e-rechnung/) für Sachverstä
 
 ## Herunterladen
 
-- **Windows 10/11:** [JustizBeleg-Setup.exe](../../releases/latest/download/JustizBeleg-Setup.exe) herunterladen, starten und auf **Installieren** klicken. Danach liegt das Programm auf dem Desktop und im Startmenü. Warnt Windows vorher: „Weitere Informationen“ → „Trotzdem ausführen“.
+- **Windows 10/11:** [JustizBeleg-Setup.exe](../../releases/latest/download/JustizBeleg-Setup.exe) herunterladen, starten und auf **Installieren** klicken. Beim ersten Mal fragt das Setup, ob nur für Sie oder für alle Benutzer dieses Computers. Danach liegt das Programm auf dem Desktop und im Startmenü. Warnt Windows vorher: „Weitere Informationen“ → „Trotzdem ausführen“.
 - **Windows ohne Installation:** [JustizBeleg.exe](../../releases/latest/download/JustizBeleg.exe) herunterladen und starten.
 - **Ubuntu ab 22.04, Debian ab 12:** [JustizBeleg-linux-amd64.deb](../../releases/latest/download/JustizBeleg-linux-amd64.deb) herunterladen und mit `sudo apt install ./JustizBeleg-linux-amd64.deb` installieren.
 - **Fedora, openSUSE, Red Hat Enterprise Linux, AlmaLinux und Rocky Linux ab 9:** [JustizBeleg-linux-x86_64.rpm](../../releases/latest/download/JustizBeleg-linux-x86_64.rpm) herunterladen und mit `sudo dnf install ./JustizBeleg-linux-x86_64.rpm` installieren, in openSUSE mit `sudo zypper install --allow-unsigned-rpm ./JustizBeleg-linux-x86_64.rpm`.
