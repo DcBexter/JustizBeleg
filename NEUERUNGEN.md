@@ -1,3 +1,15 @@
+## Neu in 1.13.1
+
+- Kleine Verbesserungen im Hintergrund
+
+## New in 1.13.1
+
+- Small improvements behind the scenes
+
+## Für Entwickler
+
+- `jiff` statt `chrono`, das nicht mehr gepflegt wird (RUSTSEC-2026-0543).
+
 ## Neu in 1.13.0
 
 - Kleine Verbesserungen im Hintergrund
