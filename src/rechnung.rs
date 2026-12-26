@@ -1,6 +1,6 @@
 //! Eingaben, Berechnung (wahlweise nach JVEG) und Ausgabe als EN-16931-XML (Syntax CII).
 
-use chrono::{Datelike, Days, Local, NaiveDate};
+use jiff::{Span, ZonedDateTime, civil::Date};
 use rust_decimal::{Decimal, RoundingStrategy::MidpointAwayFromZero};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -393,9 +393,9 @@ pub struct Steuer {
 }
 
 pub struct Rechnung {
-    pub datum: NaiveDate,
+    pub datum: Date,
     /// Erster und letzter Tag der Leistung. Nach JVEG ohne: Dort steht der Tag, wo nötig, im Text der Tätigkeit.
-    pub zeitraum: Option<(NaiveDate, NaiveDate)>,
+    pub zeitraum: Option<(Date, Date)>,
     pub zeit: Option<Zeit>,
     pub positionen: Vec<Position>,
     pub steuern: Vec<Steuer>,
@@ -405,25 +405,25 @@ pub struct Rechnung {
 }
 
 pub fn heute() -> String {
-    datum_text(Local::now().date_naive())
+    datum_text(ZonedDateTime::now().date())
 }
 
-pub fn datum_text(d: NaiveDate) -> String {
-    d.format("%d.%m.%Y").to_string()
+pub fn datum_text(d: Date) -> String {
+    d.strftime("%d.%m.%Y").to_string()
 }
 
 fn cent(d: Decimal) -> Decimal {
     d.round_dp_with_strategy(2, MidpointAwayFromZero)
 }
 
-pub fn datum(s: &str) -> Result<NaiveDate, String> {
+pub fn datum(s: &str) -> Result<Date, String> {
     let t = s.trim();
     if t.is_empty() {
         return Err("Bitte ein Datum eintragen".into());
     }
     // Auch „5.1.27“ annehmen.
     let kurz = t.rsplit('.').next().is_some_and(|j| j.len() == 2);
-    NaiveDate::parse_from_str(t, if kurz { "%d.%m.%y" } else { "%d.%m.%Y" })
+    Date::strptime(if kurz { "%d.%m.%y" } else { "%d.%m.%Y" }, t)
         .ok()
         .filter(|d| (2000..2100).contains(&d.year()))
         .ok_or(format!("„{s}“ ist kein Datum (Beispiel: 15.01.2027)"))
@@ -500,7 +500,7 @@ pub fn abrechnen(erfasst: u32, schluss: bool) -> Zeit {
 }
 
 /// Alle Tätigkeiten zusammen als eine Position. Die Tage der Termine kommen nach `tage`.
-fn honorar(e: &Eingabe, tage: &mut Vec<NaiveDate>) -> Result<(Position, Zeit), String> {
+fn honorar(e: &Eingabe, tage: &mut Vec<Date>) -> Result<(Position, Zeit), String> {
     let satz = zahl(&e.stundensatz).map_err(|f| format!("Stundensatz: {f}"))?;
     let mut erfasst = 0;
     let mut details = vec![];
@@ -669,7 +669,7 @@ pub fn berechne(e: &Eingabe) -> Result<Rechnung, String> {
     Ok(Rechnung {
         datum: rdatum,
         zeitraum: (!e.jveg).then(|| {
-            let tag = |t: Option<&NaiveDate>| t.copied().unwrap_or(rdatum);
+            let tag = |t: Option<&Date>| t.copied().unwrap_or(rdatum);
             (tag(tage.iter().min()), tag(tage.iter().max()))
         }),
         zeit,
@@ -789,8 +789,8 @@ pub fn maengel(s: &Stammdaten, e: &Eingabe) -> Vec<String> {
     m
 }
 
-pub fn faellig(s: &Stammdaten, r: &Rechnung) -> NaiveDate {
-    r.datum + Days::new(s.zahlungsziel.trim().parse().unwrap_or(30))
+pub fn faellig(s: &Stammdaten, r: &Rechnung) -> Date {
+    r.datum + Span::new().days(s.zahlungsziel.trim().parse::<u16>().unwrap_or(30))
 }
 
 /// XRechnung verlangt eine Leitweg-ID; ohne sie entsteht das allgemeine Profil EN 16931.
@@ -803,8 +803,8 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-fn tag(d: NaiveDate) -> String {
-    format!(r#"<udt:DateTimeString format="102">{}</udt:DateTimeString>"#, d.format("%Y%m%d"))
+fn tag(d: Date) -> String {
+    format!(r#"<udt:DateTimeString format="102">{}</udt:DateTimeString>"#, d.strftime("%Y%m%d"))
 }
 
 pub fn xml(s: &Stammdaten, e: &Eingabe, r: &Rechnung) -> String {
