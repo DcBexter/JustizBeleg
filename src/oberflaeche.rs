@@ -1,4 +1,4 @@
-use crate::ablage::{self, Eintrag, FREMD, MONATE, Summe, freie_nummer, statistik};
+use crate::ablage::{self, Eintrag, FREMD, MONATE, Spalte, Summe, freie_nummer, statistik};
 use crate::rechnung::{
     ARTEN, Auslage, Eingabe, Fahrt, Gericht, Stammdaten, Termin, berechne, datum, datum_text, euro, heute, iban_ok,
     leitweg_ok, maengel, maengel_daten, mail_ok, minuten, schreibgebuehr, telefon_ok, ust_id_ok, zahl, zeit_text,
@@ -77,6 +77,8 @@ struct App {
     suche: String,
     /// Gewähltes Jahr in der Liste. `None` = alle, `Some(None)` = Rechnungen ohne lesbares Datum.
     jahr: Option<Option<i32>>,
+    /// Reihenfolge der Liste, und ob sie umgedreht ist
+    sortierung: (Spalte, bool),
     /// Monate und Empfänger über der Liste zeigen
     statistik_offen: bool,
     dialog: Option<Dialog>,
@@ -738,6 +740,51 @@ fn darstellung_karte(ui: &mut egui::Ui, s: &mut Stammdaten) {
 // ---- Programm ----
 
 const LISTE_BREITEN: [f32; 4] = [120.0, 95.0, 330.0, 100.0];
+
+const LISTE_SPALTEN: [(Spalte, &str); 4] = [
+    (Spalte::Nummer, "Nummer"),
+    (Spalte::Datum, "Datum"),
+    (Spalte::Empfaenger, "Empfänger"),
+    (Spalte::Betrag, "Betrag"),
+];
+
+/// Ein Klick auf einen Spaltenkopf sortiert danach, ein zweiter dreht die Reihenfolge um.
+fn listenkopf(ui: &mut egui::Ui, sortierung: &mut (Spalte, bool)) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = step::L;
+        for ((nach, name), breite) in LISTE_SPALTEN.into_iter().zip(LISTE_BREITEN) {
+            let (aktiv, umgekehrt) = (sortierung.0 == nach, sortierung.1);
+            // Daten und Beträge beginnen beim größten Wert, Namen bei A.
+            let abwaerts = matches!(nach, Spalte::Datum | Spalte::Betrag) != umgekehrt;
+            let pfeil = if abwaerts { icon::CARET_DOWN } else { icon::CARET_UP };
+            let text = if aktiv { format!("{name} {pfeil}") } else { name.to_owned() };
+            let hoehe = ui.spacing().interact_size.y;
+            let r = ui.allocate_ui_with_layout(
+                vec2(breite, hoehe),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(breite);
+                    // Der Text steht über der Spalte, nicht eingerückt wie in einem Knopf.
+                    ui.add(egui::Label::new(fett(text, 16.0)).selectable(false).sense(egui::Sense::click()))
+                },
+            );
+            let r = r.inner.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Danach sortieren");
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::ColumnHeader, true, name));
+            if aktiv {
+                use egui::accesskit::SortDirection::{Ascending, Descending};
+                let richtung = if abwaerts { Descending } else { Ascending };
+                ui.ctx().accesskit_node_builder(r.id, |n| n.set_sort_direction(richtung));
+            }
+            if r.has_focus() {
+                let rand = egui::Stroke::new(2.0, pal(ui).accent);
+                ui.painter().rect_stroke(r.rect.expand(2.0), 4.0, rand, egui::StrokeKind::Outside);
+            }
+            if r.clicked() {
+                *sortierung = (nach, aktiv && !umgekehrt);
+            }
+        }
+    });
+}
 
 fn listenzeile(ui: &mut egui::Ui, x: &Eintrag, oeffnen: &mut Option<PathBuf>, ziel: &mut Option<Danach>) {
     match &x.eingabe {
@@ -1712,12 +1759,9 @@ impl App {
                 return;
             }
             statistik_zeigen(ui, &treffer, self.jahr.is_none(), &mut self.statistik_offen);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = step::L;
-                for (k, breite) in ["Nummer", "Datum", "Empfänger", "Betrag"].into_iter().zip(LISTE_BREITEN) {
-                    spalte(ui, breite, fett(k, 16.0));
-                }
-            });
+            listenkopf(ui, &mut self.sortierung);
+            // ponytail: sortiert in jedem Bild, bei zehntausenden Rechnungen besser nur nach einer Änderung
+            ablage::sortieren(&mut treffer, self.sortierung.0, self.sortierung.1);
             zeilen(ui, "liste", &treffer, step::S, |ui, _, x| listenzeile(ui, x, &mut oeffnen, &mut ziel));
         });
         if erneut {
@@ -2622,6 +2666,7 @@ fn app_neu(ctx: &egui::Context, s: Stammdaten, liste: Vec<Eintrag>) -> App {
         ordner_unerreichbar: false,
         suche: String::new(),
         jahr: None,
+        sortierung: (Spalte::Datum, false),
         statistik_offen: false,
         dialog: None,
         dialog_neu: false,
@@ -2715,6 +2760,54 @@ mod tests {
         assert!(!findet(&x, "amtsgericht") && !findet(&x, "land 2026"));
         let fremd = Eintrag::neu("Scan 12.pdf".into(), None, None);
         assert!(findet(&fremd, "scan") && !findet(&fremd, "2027"));
+    }
+
+    #[test]
+    fn spaltenkoepfe_sortieren_die_liste() {
+        let (s, e) = beispiel();
+        let rechnung = |nummer: &str, empfaenger: &str| {
+            let mut e = e.clone();
+            (e.nummer, e.gericht.name) = (nummer.into(), empfaenger.into());
+            Eintrag::neu(format!("{nummer}.pdf").into(), Some(e), None)
+        };
+        let fremd = Eintrag::neu("a-Scan.pdf".into(), None, None);
+        let liste = vec![rechnung("b-2", "Zeuge"), rechnung("B-1", "amt"), fremd];
+        let folge = |nach, umgekehrt| {
+            let mut zeilen: Vec<_> = liste.iter().enumerate().collect();
+            ablage::sortieren(&mut zeilen, nach, umgekehrt);
+            zeilen.iter().map(|x| x.0).collect::<Vec<_>>()
+        };
+        assert_eq!(folge(Spalte::Datum, false), [0, 1, 2]);
+        assert_eq!(folge(Spalte::Datum, true), [2, 1, 0]);
+        assert_eq!(folge(Spalte::Nummer, false), [2, 1, 0]);
+        assert_eq!(folge(Spalte::Empfaenger, false), [1, 0, 2]);
+        assert_eq!(folge(Spalte::Betrag, false), [0, 1, 2], "ohne Betrag am Ende");
+
+        let ctx = egui::Context::default();
+        aussehen(&ctx);
+        ctx.enable_accesskit();
+        let mut app = app_neu(&ctx, s, liste);
+        app.seite = Seite::Liste;
+        let groesse = vec2(1400.0, 1000.0);
+        klicke(&ctx, &mut app, groesse, "Nummer");
+        assert_eq!(app.sortierung, (Spalte::Nummer, false));
+        // Auch mit der Tastatur ist der Kopf zu erreichen.
+        let kopf = flaeche(&warte(&ctx, &mut app, groesse, Default::default()), "Nummer").unwrap();
+        let am_kopf = |ctx: &egui::Context| {
+            let fokus = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id));
+            fokus.is_some_and(|r| kopf.contains(r.rect.center()))
+        };
+        for _ in 0..60 {
+            if am_kopf(&ctx) {
+                break;
+            }
+            warte(&ctx, &mut app, groesse, taste(egui::Key::Tab));
+        }
+        assert!(am_kopf(&ctx));
+        warte(&ctx, &mut app, groesse, taste(egui::Key::Enter));
+        assert_eq!(app.sortierung, (Spalte::Nummer, true));
+        klicke(&ctx, &mut app, groesse, "Betrag");
+        assert_eq!(app.sortierung, (Spalte::Betrag, false));
     }
 
     #[test]

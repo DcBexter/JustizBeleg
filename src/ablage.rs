@@ -25,6 +25,35 @@ pub struct Eintrag {
 
 type Stand = (std::time::SystemTime, u64);
 
+/// Wonach die Liste sortiert ist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spalte {
+    Nummer,
+    Datum,
+    Empfaenger,
+    Betrag,
+}
+
+/// Namen von A an, das Neueste und Größte zuerst, `umgekehrt` andersherum. Nach Datum ist die Liste schon sortiert.
+pub fn sortieren(zeilen: &mut [(usize, &Eintrag)], nach: Spalte, umgekehrt: bool) {
+    match nach {
+        Spalte::Datum => {}
+        Spalte::Nummer => zeilen.sort_by_cached_key(|(_, x)| match &x.eingabe {
+            Some(e) => e.nummer.to_lowercase(),
+            // Die Zeile zeigt dort den Namen der Datei.
+            None => x.pdf.file_stem().unwrap_or_default().to_string_lossy().to_lowercase(),
+        }),
+        // Was sich nicht lesen lässt, kommt ans Ende.
+        Spalte::Empfaenger => zeilen.sort_by_cached_key(|(_, x)| {
+            (x.eingabe.is_none(), x.eingabe.as_ref().map(|e| e.gericht.name.to_lowercase()))
+        }),
+        Spalte::Betrag => zeilen.sort_by_key(|(_, x)| std::cmp::Reverse(x.summe.map(|s| s.netto + s.steuer))),
+    }
+    if umgekehrt {
+        zeilen.reverse();
+    }
+}
+
 /// Zahlen einer oder mehrerer Rechnungen.
 #[derive(Clone, Copy, Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Summe {
