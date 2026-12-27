@@ -1,3 +1,11 @@
+## Neu in 1.14.0
+
+- „Meine Rechnungen“ lässt sich mit einem Klick auf Nummer, Datum, Empfänger oder Betrag sortieren. Ein zweiter Klick dreht die Reihenfolge um
+
+## New in 1.14.0
+
+- “Meine Rechnungen” can be sorted with a click on number, date, recipient or amount. A second click reverses the order
+
 ## Neu in 1.13.1
 
 - Kleine Verbesserungen im Hintergrund
