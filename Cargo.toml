@@ -14,7 +14,7 @@ eframe = { version = "0.38.1", default-features = false }
 harfrust = "0.16"
 image = { version = "0.25", default-features = false, features = ["png"] }
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
-rust-bausteine = { git = "https://github.com/DcBexter/rust-bausteine", tag = "v0.4.17", features = ["look", "settings", "update", "window"] }
+rust-bausteine = { git = "https://github.com/DcBexter/rust-bausteine", tag = "v0.4.19", features = ["look", "settings", "update", "window"] }
 # Eigene XMP-Felder (für ZUGFeRD Pflicht) sind erst nach 0.8.2 dazugekommen.
 krilla = { git = "https://github.com/LaurenzV/krilla", rev = "8b288fdbc79a672290dbe133789a09bb86d6a87e" }
 rfd = "0.18.0"
